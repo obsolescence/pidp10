@@ -1,6 +1,5 @@
 [Desktop Entry]
 Name=SIMH Screen
-GenericName=PDP-10 Peripheral Manager
 Comment=MAnage PDP-10 peripherals
 Exec=lxterminal -e "pdp"
 Terminal=true
@@ -8,4 +7,3 @@ Type=Application
 Icon=/opt/pidp10/install/icons/simh.svg
 Categories=X-PDP10;
 StartupNotify=false
-Name[en_GB]=SIMH screen
