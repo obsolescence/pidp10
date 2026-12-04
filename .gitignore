@@ -10,3 +10,6 @@ ka_dskb1.rp3
 ka_dskb2.rp3  
 ka_dskb3.rp3  
 tops603ka.zip
+systems/su-ai/*.ckd
+systems/su-ai/SYSTEM.DMP.*
+systems/su-ai/wa.log

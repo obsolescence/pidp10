@@ -1,0 +1,17 @@
+{
+ "source": "image (arpa images pack)",
+ "origin": "the WAITS image (waits.zip) of Oscar Vermeulen's ARPANET reconstruction, github.com/obsolescence/arpanet (mini/host11.sh); [NET,SYS] from SAILDART (cages/waits/saildart.tsv)",
+ "netsys": [
+  "LOGGER.DMP",
+  "LISTNR.DMP",
+  "FTPS.DMP",
+  "MISTNR.DMP",
+  "NAMES",
+  "LOGGER",
+  "LISTNR",
+  "FTPS",
+  "CMDS.TXT",
+  "ARPA"
+ ],
+ "time": "2026-12-04 01:36:59"
+}
