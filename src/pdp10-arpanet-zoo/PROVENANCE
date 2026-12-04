@@ -17,3 +17,11 @@ pinctrl at src/utils/pinctrl:
 
 The binary is what /opt/pidp10/bin/pdp10-ka and .../pidp10 link to; the stock
 build is kept in src/pdp10/BIN (or the package's bin/*.stock).
+
+BIN/pdp10-ka is committed here (force-added past the tree own BIN/ ignore) as a
+convenience: a fresh clone boots without a compiler.  It is this source built on
+Debian 13 (trixie), aarch64, and needs GLIBC_2.38; on an older Pi OS (bookworm,
+glibc 2.36) it will not run and the tree must be built with
+`make -j4 TESTS=0 PIDP10=1 pdp10-ka`.  A rebuild overwrites the tracked file and
+makes the tree dirty; commit the new binary only together with the source change
+that produced it.
