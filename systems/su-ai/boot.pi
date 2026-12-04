@@ -1,0 +1,92 @@
+cd /opt/pidp10/systems/su-ai
+
+; SU-AI: Stanford's WAITS 6.17/K (16 Aug 1974) on a PiDP-10, on the ARPANET as
+; host 13 octal (IMP 11, host interface 0): the STANFORD site of the 1972-73 map,
+; RFC 597.  The packs are arpanet-zoo's su-ai image: Oscar's WAITS image with
+; [NET,SYS] (LOGGER, LISTNR, FTPS from SAILDART) restored and LOGGER.DMP's socket
+; pair patched, so the first connection after a boot works.
+;
+; The local terminals, in the order they are comfortable to use:
+;   - the console, CTY on port 1025 (pdp con / pdp telcon): LOGIN 1,REG.  The
+;     console is unbuffered, as on the stock WAITS: it opens blank and answers
+;     what you type (it does not replay the boot; a buffered console would make
+;     the simulator wait for a client before go 200);
+;   - the Stanford displays: the III (Information International) display and
+;     the Data Disc displays, SDL windows on the Pi's HDMI screen, with the dkb
+;     keyboard scanner feeding whichever window has the focus.  Start from the
+;     desktop, not over ssh, or the windows do not appear.  WAITS's display
+;     program puts its job status on the Data Disc window ("TAKE ME TO YOUR
+;     LEADER");
+;   - the DC630 character lines 0-3 (ports 2040-2043): they replay their boot
+;     banner, but their input drops fast typing (about 0.6-0.8 s per character),
+;     so they are a last resort.  arpanet-zoo's note that the DCS lines stall
+;     with the IMP enabled does not happen on this build.
+;
+; The same file serves as boot.pi (pdpcontrol start 5) and boot.pidp (front panel
+; 0005): WAITS loads its monitor from the K17 dump and starts with go 200, there
+; is no DSKDMP dialogue and no READ IN step.
+
+SET CONSOLE TELNET=BUFFERED=44
+set cons -u telnet=1025
+echo
+echo use 'telnet localhost 1025'
+echo or 'pdp view' or 'pdp con' or 'pdp telcon' for the PDP-10 console
+echo
+echo WAITS: console LOGIN 1,REG; over the net LOGIN NET,GUE
+echo the III and Data Disc displays are the local graphics terminals (HDMI)
+echo =====================================================================
+echo
+set console wru=034
+
+set cr disable
+set cp disable
+set dpa disable
+set dpb disable
+set rpa disable
+set rpb disable
+set tua disable
+set fha disable
+set dt disable
+set dc disable
+set mta disable
+set pmp enable
+set mtc enable
+set dtc enable
+set dcs enable
+set dct enable
+set dkb enable
+set iii enable
+set dd enable
+set vds enable
+set pclk enable
+set cpu waits maoff
+set mtc dct=02
+set dtc dct=01
+set pmp0 dev=60
+set pmp0 type=3330-2
+set pmp1 type=3330-2
+set pmp2 type=3330-2
+
+; WAITS cannot idle (the 3330 model keeps the disks turning): about a million
+; instructions a second and a few per cent of a core, as in arpanet-zoo.
+set throttle 1000/1
+
+set lpt waits
+at lpt -n wa.log
+at pmp0 SYS000.ckd
+at pmp1 SYS001.ckd
+at pmp2 SYS002.ckd
+at dcs -U line=0, 2040
+at dcs -U line=1, 2041
+at dcs -U line=2, 2042
+at dcs -U line=3, 2043
+
+; the ARPANET: WAITS's IMPSER interface in NCP mode, to IMP 11 on imp.local
+; (host 0: 20000+11+15000 on the IMP, 21000+11+15000 on this side)
+set imp enabled
+set imp waits
+set imp ncp
+at -u imp 36011:192.168.0.100:35011
+
+load -d SYSTEM.DMP.K17
+go 200
