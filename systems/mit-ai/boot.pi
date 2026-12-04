@@ -1,0 +1,82 @@
+; MIT-AI (host 134 = 0206 octal, host index 2 on IMP 6) on the PiDP-10,
+; started with a boot number (`pdpcontrol start 3`): no READ IN wait, the
+; paper tape is booted at once.  Same as boot.pidp otherwise.
+
+cd /opt/pidp10/systems/mit-ai
+
+expect -p "DSKDMP" send "ITS\rIMPUS=\eG\r" ; continue
+
+echo
+echo =====================================================================
+echo
+SET CONSOLE TELNET=BUFFERED=144
+set cons -u telnet=1025
+set console wru=034
+echo use 'telnet mit.local 1025' for the PDP-10 console
+echo =====================================================================
+echo
+
+set cpu its
+set cpu 1024k
+set cpu idle
+set cpu mpx
+set rpa dis
+set rpb dis
+set tua dis
+set fha dis
+set dpb dis
+set lpt dis
+set cr dis
+set dc disable
+set dtc dis
+set dk dis
+set pd enabled
+set pd on
+set dpy disabled
+set dk disabled
+set stk enabled
+set tk enabled
+at -u tk 16000 speed=300
+at -u tk line=2,10012
+set dpk enabled
+at -u dpk 16002 speed=4800
+at -u dpk line=11,16019 speed=4800
+at -u dpk line=15,16020 speed=4800
+set mty enabled
+at -u mty 16003 speed=50000
+at -u mty line=9,16018 speed=9600
+at -u mty line=8,16017 speed=9600
+at -u mty line=7,16016;notelnet speed=50000
+at -u mty line=6,16015 speed=9600
+
+set imp enabled
+set imp ncp
+at -u imp 36206:192.168.0.102:35206
+
+set ch dis
+at ptr ./dskdmp.rim
+at dpa0 ./rp03.2
+at dpa1 ./rp03.3
+at dpa2 ./rp03.0
+at dpa3 ./rp03.1
+set mta mpx=7
+set mta type=b
+set dt mpx=6
+set imp mpx=4
+set dpa noheaders
+set imx enabled mpx=3
+set imx channel=2;unit0;axis0;negate
+set imx channel=3;unit0;axis1
+set imx channel=10;unit0;axis3;negate
+set imx channel=5;unit1;axis0;negate
+set imx channel=6;unit1;axis1
+set imx channel=30;unit1;axis3;negate
+set imx channel=70;unit2;axis0
+set imx channel=71;unit2;axis1;negate
+set imx channel=73;unit2;axis3
+set imx channel=77;unit3;axis0
+set imx channel=76;unit3;axis1;negate
+set imx channel=74;unit3;axis3
+
+; no percentage throttle (see boot.pidp); boot the paper tape at once
+b ptr

@@ -1,0 +1,102 @@
+; MIT-AI (host 134 = 0206 octal, host index 2 on IMP 6) on the PiDP-10.
+;
+; Derived from obsolescence/arpanet mini/host134/mini-run (the image's own
+; device set and DSKDMP dialogue) with the PiDP-10 house style of
+; systems/its/boot.pidp.  The IMP link needs the arpanet-zoo KA10 build
+; (set imp ncp); the stock pdp10-ka cannot carry it.
+;
+; The IMP is IMP 6 on bbn.local, which sends to this machine's UDP 36206.
+; This side binds 36206 and sends to bbn.local:35206 (the IMP's hi3).
+
+cd /opt/pidp10/systems/mit-ai
+
+expect -p "DSKDMP" send "ITS\rIMPUS=\eG\r" ; continue
+
+echo
+echo =====================================================================
+echo
+SET CONSOLE TELNET=BUFFERED=144
+set cons -u telnet=1025
+set console wru=034
+echo use 'telnet mit.local 1025' for the PDP-10 console
+echo =====================================================================
+echo
+
+set cpu its
+set cpu 1024k
+set cpu idle
+set cpu mpx
+set rpa dis
+set rpb dis
+set tua dis
+set fha dis
+set dpb dis
+set lpt dis
+set cr dis
+set dc disable
+set dtc dis
+set dk dis
+set pd enabled
+set pd on
+set dpy disabled
+set dk disabled
+set stk enabled
+set tk enabled
+at -u tk 16000 speed=300
+at -u tk line=2,10012
+set dpk enabled
+at -u dpk 16002 speed=4800
+at -u dpk line=11,16019 speed=4800
+at -u dpk line=15,16020 speed=4800
+set mty enabled
+at -u mty 16003 speed=50000
+at -u mty line=9,16018 speed=9600
+at -u mty line=8,16017 speed=9600
+at -u mty line=7,16016;notelnet speed=50000
+at -u mty line=6,16015 speed=9600
+
+set imp enabled
+set imp ncp
+at -u imp 36206:192.168.0.102:35206
+
+set ch dis
+at ptr ./dskdmp.rim
+at dpa0 ./rp03.2
+at dpa1 ./rp03.3
+at dpa2 ./rp03.0
+at dpa3 ./rp03.1
+set mta mpx=7
+set mta type=b
+set dt mpx=6
+set imp mpx=4
+set dpa noheaders
+set imx enabled mpx=3
+set imx channel=2;unit0;axis0;negate
+set imx channel=3;unit0;axis1
+set imx channel=10;unit0;axis3;negate
+set imx channel=5;unit1;axis0;negate
+set imx channel=6;unit1;axis1
+set imx channel=30;unit1;axis3;negate
+set imx channel=70;unit2;axis0
+set imx channel=71;unit2;axis1;negate
+set imx channel=73;unit2;axis3
+set imx channel=77;unit3;axis0
+set imx channel=76;unit3;axis1;negate
+set imx channel=74;unit3;axis3
+
+; no percentage throttle: it calibrates on an idle DSKDMP and then ITS loses
+; console input; set cpu idle above keeps an idle ITS at a few per cent
+
+; READ IN starts the paper tape (dskdmp.rim); the expect at the top then
+; answers DSKDMP and boots ITS.
+dep readin 104
+d 1000 201000000777
+d 1001 241000000001
+d 1002 202000001007
+d 1003 700540001007
+d 1004 201100060650
+d 1005 366100001005
+d 1006 324000001001
+d 1007 000000000000
+go 1000
+;b ptr
