@@ -1,6 +1,6 @@
-; MIT-AI (host 134 = 0206 octal, host index 2 on IMP 6) on the PiDP-10,
-; started with a boot number (`pdpcontrol start 3`): no READ IN wait, the
-; paper tape is booted at once.  Same as boot.pidp otherwise.
+; MIT-AI (host 134 = 0206 octal, host index 2 on IMP 6) on the PiDP-10.
+; Same peripheral set as boot.pidp; this variant auto-boots the paper tape
+; (pdpcontrol start 3) instead of waiting for the READ IN switch.
 
 cd /opt/pidp10/systems/mit-ai
 
@@ -12,9 +12,16 @@ echo
 SET CONSOLE TELNET=BUFFERED=144
 set cons -u telnet=1025
 set console wru=034
-echo use 'telnet mit.local 1025' for the PDP-10 console
+echo use 'pdp view', 'pdp con', 'pdp telcon' or 'telnet mit.local 1025'
+echo for the PDP-10 console.
+echo local terminals: 'pdp vt52' (10018), 'pdp tek' (10017), 'pdp dp3300' (10020),
+echo 'pdp type340', and the Knight TV (tv11, started here) with 'pdp tvcon'.
 echo =====================================================================
 echo
+
+; the Knight TV display, as in systems/its/boot.pidp
+!pgrep tv11 && pkill -2 tv11 && echo stopped old tv11 && sleep 3
+!screen -dmS tv11 /opt/pidp10/bin/tv11 -s 4 -p 10011 localhost
 
 set cpu its
 set cpu 1024k
@@ -25,29 +32,32 @@ set rpb dis
 set tua dis
 set fha dis
 set dpb dis
-set lpt dis
+set lpt ena
 set cr dis
 set dc disable
 set dtc dis
 set dk dis
 set pd enabled
 set pd on
-set dpy disabled
 set dk disabled
 set stk enabled
 set tk enabled
-at -u tk 16000 speed=300
-at -u tk line=2,10012
+at -u tk 10000 speed=300
+;at -u tk line=2,10012
 set dpk enabled
-at -u dpk 16002 speed=4800
-at -u dpk line=11,16019 speed=4800
-at -u dpk line=15,16020 speed=4800
+at -u dpk 10002 speed=4800
+at -u dpk line=11,10019 speed=4800
+at -u dpk line=15,10020 speed=4800
 set mty enabled
-at -u mty 16003 speed=50000
-at -u mty line=9,16018 speed=9600
-at -u mty line=8,16017 speed=9600
-at -u mty line=7,16016;notelnet speed=50000
-at -u mty line=6,16015 speed=9600
+at -u mty 10003 speed=50000
+at -u mty line=9,10018 speed=9600
+at -u mty line=8,10017 speed=9600
+at -u mty line=7,10016;notelnet speed=50000
+at -u mty line=6,10015 speed=9600
+set ten11 enabled
+at -u ten11 10011
+set auxcpu enabled
+at auxcpu 10006
 
 set imp enabled
 set imp ncp
@@ -64,6 +74,7 @@ set mta type=b
 set dt mpx=6
 set imp mpx=4
 set dpa noheaders
+
 set imx enabled mpx=3
 set imx channel=2;unit0;axis0;negate
 set imx channel=3;unit0;axis1
@@ -78,5 +89,11 @@ set imx channel=77;unit3;axis0
 set imx channel=76;unit3;axis1;negate
 set imx channel=74;unit3;axis3
 
-; no percentage throttle (see boot.pidp); boot the paper tape at once
+; no percentage throttle: it calibrates on an idle DSKDMP and then ITS loses
+; console input; set cpu idle above keeps an idle ITS at a few per cent
+
+set wcnsls enabled joystick
+set dpy ena
+
+; auto-boot the paper tape
 b ptr
