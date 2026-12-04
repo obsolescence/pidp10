@@ -1,0 +1,19 @@
+This tree is aap's ka10-simh as arpanet-zoo pins it, vendored so the PiDP-10
+package needs no other repository.
+
+  upstream:  https://github.com/aap/ka10-simh
+  base ref:  5bd68975 (arpanet-zoo network.json, "sources.ka10-simh")
+  patches:   arpanet-zoo patches/0001..0007, applied with git am; the resulting
+             tree is 8b795ba0 "IMP: WAITS interface: tell a restarted IMP that
+             the host is up."
+  snapshot:  2026-12-04, taken from imp.local
+             ~/Documents/arpanet-zoo/run/ext/ka10-simh (built and tested there)
+
+Local change for the PiDP-10: the makefile's KA10 PIDP10 block is completed with
+`-I../utils` and ${PIDPPANEL}, so the panel build uses the package's own
+pinctrl at src/utils/pinctrl:
+
+  make -j4 TESTS=0 PIDP10=1 pdp10-ka     ->  BIN/pdp10-ka
+
+The binary is what /opt/pidp10/bin/pdp10-ka and .../pidp10 link to; the stock
+build is kept in src/pdp10/BIN (or the package's bin/*.stock).
