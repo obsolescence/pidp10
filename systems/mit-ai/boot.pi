@@ -4,14 +4,12 @@
 
 cd /opt/pidp10/systems/mit-ai
 
-expect -p "DSKDMP" send "ITS\rIMPUS=\eG\r" ; continue
 
 echo
 echo =====================================================================
 echo
 SET CONSOLE TELNET=BUFFERED=144
 set cons -u telnet=1025
-set console wru=034
 echo use 'pdp view', 'pdp con', 'pdp telcon' or 'telnet mit.local 1025'
 echo for the PDP-10 console.
 echo local terminals: 'pdp vt52' (10018), 'pdp tek' (10017), 'pdp dp3300' (10020),

@@ -15,14 +15,12 @@
 
 cd /opt/pidp10/systems/mit-ai
 
-expect -p "DSKDMP" send "ITS\rIMPUS=\eG\r" ; continue
 
 echo
 echo =====================================================================
 echo
 SET CONSOLE TELNET=BUFFERED=144
 set cons -u telnet=1025
-set console wru=034
 echo use 'pdp view', 'pdp con', 'pdp telcon' or 'telnet mit.local 1025'
 echo for the PDP-10 console.
 echo local terminals: 'pdp vt52' (10018), 'pdp tek' (10017), 'pdp dp3300' (10020),
@@ -106,8 +104,8 @@ set imx channel=74;unit3;axis3
 set wcnsls enabled joystick
 set dpy ena
 
-; READ IN starts the paper tape (dskdmp.rim); the expect at the top then
-; answers DSKDMP and boots ITS.
+; READ IN starts the paper tape (dskdmp.rim); DSKDMP then waits on the
+; console for: its<CR>, IMPUS=206<CR>, then ESC G to boot ITS.
 dep readin 104
 d 1000 201000000777
 d 1001 241000000001
