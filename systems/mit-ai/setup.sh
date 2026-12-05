@@ -77,6 +77,11 @@ case ${yn:-y} in
         mkdir -p "$SYS"
         for f in $IMAGES; do
             if [ -s "$SYS/$f" ]; then say "   $f: already there"; continue; fi
+            if [ -s "$SYS/mit-ai-system.zip" ]; then
+                say "   unpacking mit-ai-system.zip (the known-good set in the branch)"
+                unzip -q -o -d "$SYS" "$SYS/mit-ai-system.zip" || die "could not unpack mit-ai-system.zip"
+                continue
+            fi
             say "   $f"
             curl -fL -o "$SYS/$f" "$RAW/$f" || die "download of $f failed"
         done
@@ -274,5 +279,13 @@ say "    from the Linux host) now work; leave the session with 'exit' (or CTRL-^
 say
 say "  - On the IMP machine: src/arpatest/network-arpatest3.local.json must carry"
 say "    THIS Pi's address as MIT-AI, and then ./arpatest3.sh up."
+say
+say "  - A wrecked pack set is a two-minute repair, not a reinstall: remove the rp03"
+say "    packs (rm $SYS/rp03.*) and run this script again.  It unpacks"
+say "    mit-ai-system.zip, the known-good patched set kept in the branch, instead of"
+say "    downloading.  If you have a clean, patched MIT-AI running, refresh that zip"
+say "    (zip -9 mit-ai-system.zip rp03.0 rp03.1 rp03.2 rp03.3 dskdmp.rim) - it is what"
+say "    makes the next corruption painless.  systems/its ships its its-system.zip for"
+say "    exactly the same reason."
 say
 say "Done."
