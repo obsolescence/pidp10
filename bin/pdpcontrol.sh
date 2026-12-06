@@ -74,6 +74,14 @@ do_start() {
 
 	echo "Starting PiDP-10 with boot option $sys"
 	cd $pidp_dir
+	# SDL windows (Knight TV, Type 340, III, Data Disc) need the desktop's X
+	# server, also when this is started over ssh: use it when it is there.
+	if [ -z "${DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ]; then
+		export DISPLAY=:0
+		if [ -z "${XAUTHORITY:-}" ] || [ ! -f "${XAUTHORITY}" ]; then
+			[ -f /home/pi/.Xauthority ] && export XAUTHORITY=/home/pi/.Xauthority
+		fi
+	fi
 	echo screen -dmS pidp10 ./$pidp_bin /opt/pidp10/systems/$sel/boot$file_extension
 	screen -dmS pidp10 ./$pidp_bin /opt/pidp10/systems/$sel/boot$file_extension
 	#screen -dmS pidp10 ./$pidp_bin bootscript.simh $boot_number
