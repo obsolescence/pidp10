@@ -737,9 +737,9 @@ detect_myaddr() {   # sets route_src, ssh_client, MYADDR_DETECTED
     r=$("$ipbin" -4 route get "$zhip" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
     s=$(zssh 'echo $SSH_CLIENT' 2>/dev/null | awk '{print $1}')
     route_src=$r; ssh_client=$s
-    if [ -n "$r" ] && [ "$r" != 127.0.0.1 ]; then MYADDR_DETECTED=$r
-    elif [ -n "$s" ] && [ "$s" != 127.0.0.1 ]; then MYADDR_DETECTED=$s
-    else MYADDR_DETECTED=$(hostname -I 2>/dev/null | awk '{print $1}')
+    if [ -n "$r" ] && [ "$r" != 127.0.0.1 ] && is_ipv4 "$r"; then MYADDR_DETECTED=$r
+    elif [ -n "$s" ] && [ "$s" != 127.0.0.1 ] && is_ipv4 "$s"; then MYADDR_DETECTED=$s
+    else MYADDR_DETECTED=$(hostname -I 2>/dev/null | awk '$1 ~ /^[0-9]+\./ {print $1; exit}')
     fi
 }
 
