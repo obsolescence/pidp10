@@ -81,12 +81,14 @@ at dcs -U line=1, 2041
 at dcs -U line=2, 2042
 at dcs -U line=3, 2043
 
-; the ARPANET: WAITS's IMPSER interface in NCP mode, to IMP 11 on imp.local
-; (host 0: 20000+11+15000 on the IMP, 21000+11+15000 on this side)
+; the ARPANET: WAITS's IMPSER interface in NCP mode, to the zoo's IMP 11,
+; host 0 (013).  The link line is in zoo-imp.do, written by pidp10-2-zoo.sh.
+! /opt/pidp10/bin/pidp10-zoo-preflight
 set imp enabled
 set imp waits
 set imp ncp
-at -u imp 36011:192.168.0.100:35011
+IF EXIST "./zoo-imp.do" DO ./zoo-imp.do
+ELSE echo SU-AI: no zoo link - run pidp10-2-zoo.sh first; quit
 
 load -d SYSTEM.DMP.K17
 go 200

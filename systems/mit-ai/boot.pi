@@ -57,9 +57,12 @@ at -u ten11 10011
 set auxcpu enabled
 at auxcpu 10006
 
+; the zoo link: at -u imp ... in zoo-imp.do, written by pidp10-2-zoo.sh
+! /opt/pidp10/bin/pidp10-zoo-preflight
 set imp enabled
 set imp ncp
-at -u imp 36206:192.168.0.102:35206
+IF EXIST "./zoo-imp.do" DO ./zoo-imp.do
+ELSE echo MIT-AI: no zoo link - run pidp10-2-zoo.sh first; quit
 
 set ch dis
 at ptr ./dskdmp.rim

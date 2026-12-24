@@ -1,0 +1,57 @@
+#!/bin/bash
+# pidp10-zoo-preflight - run by a boot script (! ...) just before its IMP
+# interface: the working directory is the system's directory (systems/<sys>).
+# It says what the zoo link is and warns when the setup no longer matches
+# this PiDP-10.  Local only (no network), always exits 0.
+set -u
+d=${PWD:-.}
+
+zoo_get() { sed -n "s/^$1=//p" "$d/zoo.conf" 2>/dev/null | head -1; }
+host=$(zoo_get host)
+octal=$(zoo_get octal)
+[ -n "$host" ] || exit 0
+
+echo
+echo "==================== arpanet-zoo: $host (0$octal) ===================="
+if [ ! -f "$d/zoo-imp.do" ]; then
+    echo "no zoo link yet ($d/zoo-imp.do is missing):"
+    echo "run 'pidp10-2-zoo.sh' on this PiDP-10 before booting $host"
+    exit 0
+fi
+line=$(grep '^at -u imp ' "$d/zoo-imp.do" 2>/dev/null | tail -1)
+if [ -z "$line" ]; then
+    echo "$d/zoo-imp.do has no 'at -u imp ...' line: run pidp10-2-zoo.sh again"
+    exit 0
+fi
+echo "zoo link: $line"
+
+S="$(cd "$d/.." && pwd)/zoo-state.json"
+if [ -f "$S" ]; then
+    info=$(python3 - "$S" "$host" <<'PY' 2>/dev/null
+import json, sys
+try:
+    st = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(0)
+host = sys.argv[2].upper()
+for sysname, e in (st.get('systems') or {}).items():
+    if str(e.get('host', '')).upper() == host:
+        ssh = st.get('ssh') or {}
+        print('%s|%s|%s|%s' % (e.get('when', '?'), e.get('my_address', ''),
+                               e.get('profile', '?'),
+                               ('%s %s' % (ssh.get('target', '?'), ssh.get('path', '?'))).strip()))
+PY
+)
+    if [ -n "$info" ]; then
+        IFS='|' read -r when myaddr profile zoossh <<< "$info"
+        echo "link set up $when for $profile at $zoossh; this Pi's address $myaddr"
+        if [ -n "$myaddr" ] && command -v ip >/dev/null 2>&1; then
+            if ! ip -o -4 addr show 2>/dev/null | grep -q " $myaddr/"; then
+                echo "WARNING: this Pi no longer has address $myaddr: the zoo sends to it."
+                echo "         run pidp10-2-zoo.sh again to update the zoo."
+            fi
+        fi
+    fi
+fi
+echo "======================================================================"
+exit 0
