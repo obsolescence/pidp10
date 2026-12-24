@@ -430,7 +430,7 @@ restart_imp() { # restart_imp IMP TAKE-HOST-NAME
     zssh "cd $zpath && ./arpa down imp$imp" >/dev/null 2>&1 || say "note: arpa down imp$imp failed (already down?)"
     say "zoo: arpa up imp$imp"
     zssh "cd $zpath && ./arpa up imp$imp" >/dev/null 2>&1 || die "arpa up imp$imp failed on the zoo"
-    sleep 2
+    sleep 5
     names=$(python3 - "$W/list.json" "$W/status_before.json" "$imp" "$targ" <<'PY'
 import json, sys
 lst = json.load(open(sys.argv[1])); st = json.load(open(sys.argv[2]))
@@ -453,8 +453,11 @@ PY
     for nm in $names; do
         say "restarting $nm (ITS on IMP $imp) after the IMP restart: arpa down $nm; arpa up $nm"
         zssh "cd $zpath && ./arpa down $nm" >/dev/null 2>&1 || true
+        sleep 2
         zssh "cd $zpath && ./arpa up $nm" >/dev/null 2>&1 || say "note: arpa up $nm failed on the zoo"
+        sleep 2
     done
+    sleep 3
     zjson "$W/status.json" status --json
     python3 - "$W/status.json" "$imp" <<'PY'
 import json, sys
