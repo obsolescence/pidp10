@@ -479,10 +479,21 @@ pi_model() {
     printf '%s' "${m:-not a Raspberry Pi (or no device-tree model)}"
 }
 
+PKG_PROVIDES_CACHE=""
+pkg_installed() {  # true when the package (or a t64/maintainer name it provides) is installed
+    local p="$1" prov
+    dpkg -s "$p" >/dev/null 2>&1 && return 0
+    dpkg -s "${p}t64" >/dev/null 2>&1 && return 0
+    if [ -z "$PKG_PROVIDES_CACHE" ]; then
+        PKG_PROVIDES_CACHE="$(dpkg-query -W -f='${Provides}\n' 2>/dev/null | tr ',' '\n' | awk '{print $1}')" || true
+    fi
+    printf '%s\n' "$PKG_PROVIDES_CACHE" | grep -qx "$p"
+}
+
 pkg_missing() {  # $@ = package names; prints the missing ones
     local p out=""
     for p in "$@"; do
-        dpkg -s "$p" >/dev/null 2>&1 || out="$out $p"
+        pkg_installed "$p" || out="$out $p"
     done
     printf '%s' "${out# }"
 }
