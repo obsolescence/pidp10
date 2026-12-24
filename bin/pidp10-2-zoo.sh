@@ -2,7 +2,7 @@
 #
 # pidp10-2-zoo.sh - make this PiDP-10 a host of an arpanet-zoo (e.g. MIT-AI).
 #
-#   pidp10-2-zoo.sh                 menu: what host should this PiDP-10 be?
+#   pidp10-2-zoo.sh                 interactive menu (set up, check, status, undo)
 #   pidp10-2-zoo.sh mit-ai          that system's host
 #   pidp10-2-zoo.sh --status        what is set up here and at the zoo
 #   pidp10-2-zoo.sh --check         does the zoo link still match both sides
@@ -26,9 +26,324 @@ LOG="$P/systems/zoo.log"
 DRY=0
 W=""
 
-say() { printf '%s\n' "$*"; }
-step() { printf '\n== %s\n' "$*"; }
-die() { printf 'pidp10-2-zoo: %s\n' "$*" >&2; exit 1; }
+# --- two-zone user interface (same style as the IMP installer) ---------------
+# Top: Step N of M, a short checklist and the questions. Bottom: the technical
+# log (the commands the script runs and their output). PLAIN=1 (automatic when
+# stdout is not a terminal) gives the same information as plain lines.
+
+GREEN=$'\033[32m'
+YELLOW=$'\033[33m'
+RED=$'\033[31m'
+BOLD=$'\033[1m'
+DIM=$'\033[2m'
+RESET=$'\033[0m'
+if [ ! -t 1 ]; then
+    GREEN=  YELLOW=  RED=  BOLD=  DIM=  RESET=
+fi
+
+ROWS=24
+COLS=80
+case "${PLAIN:-0}" in 1|yes|true) PLAIN=1 ;; *) PLAIN=0 ;; esac
+[ -t 1 ] || PLAIN=1
+if command -v tput >/dev/null 2>&1; then
+    _r="$(tput lines 2>/dev/null)" || _r=""
+    _c="$(tput cols  2>/dev/null)" || _c=""
+    case "$_r" in ''|*[!0-9]*) ;; *) ROWS="$_r" ;; esac
+    case "$_c" in ''|*[!0-9]*) ;; *) COLS="$_c" ;; esac
+fi
+[ "$ROWS" -lt 20 ] && PLAIN=1
+[ "$COLS" -lt 64 ] && PLAIN=1
+
+exec 3>&1                     # every UI byte goes to fd 3 (safe in $())
+
+BOTTOM_H=8
+_max_bottom=$((ROWS - 14))
+[ "$BOTTOM_H" -gt "$_max_bottom" ] && BOTTOM_H="$_max_bottom"
+[ "$BOTTOM_H" -lt 6 ] && PLAIN=1
+SEP=$((ROWS - BOTTOM_H))
+LOG_TOP=$((SEP + 1))
+RULE="$(printf '%*s' 60 '' )"
+RULE="${RULE// /-}"
+
+LOG_ON=0
+CLEANED=0
+
+log_line() {  # plain text to systems/zoo.log (without terminal escape codes)
+    [ "$LOG_ON" = 1 ] || return 0
+    printf '%s\n' "$1" | sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' >>"$LOG" 2>/dev/null || true
+}
+
+at()       { printf '\033[%s;%sH' "$1" "$2" >&3; }
+clr_line() { printf '\033[2K' >&3; }
+ui_clear() { [ "$PLAIN" = 1 ] && return; printf '\033[r\033[2J\033[H' >&3; }
+ui_region() { [ "$PLAIN" = 1 ] && return; printf '\033[%s;%sr' "$1" "$2" >&3; }
+
+clip_line() {
+    local s="$1" w=$((COLS - 1)) i=0 n ch out vis
+    [ "$PLAIN" = 1 ] && { printf '%s' "$s"; return; }
+    n=${#s}; [ "$n" -le "$w" ] && { printf '%s' "$s"; return; }
+    vis=0
+    while [ "$i" -lt "$n" ]; do
+        ch="${s:$i:1}"
+        if [ "$ch" = $'\e' ]; then
+            i=$((i+1))
+            while [ "$i" -lt "$n" ]; do ch="${s:$i:1}"; i=$((i+1)); case "$ch" in [a-zA-Z]) break ;; esac; done
+        else vis=$((vis+1)); i=$((i+1)); fi
+    done
+    [ "$vis" -le "$w" ] && { printf '%s' "$s"; return; }
+    out=''; vis=0; i=0
+    while [ "$i" -lt "$n" ] && [ "$vis" -lt $((w - 1)) ]; do
+        ch="${s:$i:1}"
+        if [ "$ch" = $'\e' ]; then
+            out+="$ch"; i=$((i+1))
+            while [ "$i" -lt "$n" ]; do ch="${s:$i:1}"; out+="$ch"; i=$((i+1)); case "$ch" in [a-zA-Z]) break ;; esac; done
+            continue
+        fi
+        out+="$ch"; vis=$((vis+1)); i=$((i+1))
+    done
+    printf '%s%s…' "$out" "$RESET"
+}
+
+wrap_into() {
+    local s="$1" w=$((COLS - 1)) i=0 vis=0 ch out='' sgr='' esc n
+    n=${#s}
+    CHUNKS=()
+    [ "$w" -lt 8 ] && w=8
+    while [ "$i" -lt "$n" ]; do
+        ch="${s:$i:1}"
+        if [ "$ch" = $'\e' ]; then
+            esc="$ch"; i=$((i+1))
+            while [ "$i" -lt "$n" ]; do ch="${s:$i:1}"; esc+="$ch"; i=$((i+1)); case "$ch" in [a-zA-Z]) break ;; esac; done
+            out+="$esc"; sgr="$esc"; continue
+        fi
+        if [ "$vis" -ge "$w" ]; then CHUNKS+=("$out$RESET"); out="$sgr"; vis=0; fi
+        out+="$ch"; vis=$((vis+1)); i=$((i+1))
+    done
+    CHUNKS+=("$out")
+}
+
+BUF=()
+emit() {  # one technical line: bottom log zone, and the plain transcript
+    log_line "$1"
+    if [ "$PLAIN" = 1 ]; then
+        printf '%s\n' "$1" >&3
+    else
+        if [ "${#1}" -le $((COLS - 2)) ]; then
+            BUF+=("$1")
+        else
+            wrap_into "$1"
+            BUF+=("${CHUNKS[@]}")
+        fi
+        while [ "${#BUF[@]}" -gt "$BOTTOM_H" ]; do BUF=("${BUF[@]:1}"); done
+        [ -n "${STEP_TITLE:-}" ] && redraw_log
+    fi
+}
+
+redraw_log() {
+    [ "$PLAIN" = 1 ] && return
+    local n=${#BUF[@]} r idx
+    for ((r = LOG_TOP; r <= ROWS; r++)); do
+        at "$r" 1; clr_line
+        idx=$(( r - (ROWS - n + 1) ))
+        if [ "$n" -gt 0 ] && [ "$idx" -ge 0 ] && [ "$idx" -lt "$n" ]; then
+            printf '%s' "${BUF[$idx]}" >&3
+        fi
+    done
+    at "$ROWS" 1
+}
+
+NEXT_ITEM=0
+STEP_CUR=0
+STEP_TOT=0
+STEP_TITLE=""
+declare -A STEP_AT=()
+
+paint_header() {
+    at 1 1; printf '%s%s%s' "$DIM" "$RULE" "$RESET" >&3
+    at 2 1; printf '%sStep %s of %s — %s%s' "$BOLD" "$STEP_CUR" "$STEP_TOT" "$STEP_TITLE" "$RESET" >&3
+    at 3 1; printf '%s%s%s' "$DIM" "$RULE" "$RESET" >&3
+    at "$SEP" 1; printf '%s%s%s' "$DIM" "$RULE" "$RESET" >&3
+}
+
+step_begin() {  # $1 = current, $2 = total, $3 = title
+    STEP_CUR=$1; STEP_TOT=$2; STEP_TITLE=$3
+    STEP_AT=()
+    NEXT_ITEM=5
+    ui_clear
+    if [ "$PLAIN" = 1 ]; then
+        log_line ""
+        log_line "$RULE"
+        log_line "Step $1 of $2 — $3"
+        log_line "$RULE"
+        log_line ""
+        printf '\n%s\nStep %s of %s — %s\n%s\n\n' "$RULE" "$1" "$2" "$3" "$RULE" >&3
+    else
+        paint_header
+        ui_region "$LOG_TOP" "$ROWS"
+        BUF=()
+        at "$ROWS" 1
+    fi
+}
+
+paint_line() {  # $1 = row, $2 = text
+    local t
+    if [ "$1" -ge "$SEP" ]; then emit "$2"; return; fi
+    t="$(clip_line "$2")"
+    at "$1" 1; clr_line; printf '%s' "$t" >&3
+    STEP_AT[$1]="$t"
+}
+
+step_item() {  # $1 = text; 2nd arg 'bad' = red cross
+    local mark="${GREEN}✓${RESET}" row=$NEXT_ITEM plain="✓ $1"
+    [ "${2:-ok}" = bad ] && mark="${RED}✗${RESET}" && plain="✗ $1"
+    log_line "  $plain"
+    if [ "$PLAIN" = 1 ]; then
+        printf '  %s %s\n' "$mark" "$1" >&3
+    else
+        paint_line "$row" "  $mark $1"
+    fi
+    NEXT_ITEM=$((NEXT_ITEM + 1))
+}
+
+step_note() {
+    local row=$NEXT_ITEM
+    log_line "  $1"
+    if [ "$PLAIN" = 1 ]; then
+        printf '  %s\n' "$1" >&3
+    else
+        paint_line "$row" "  $1"
+    fi
+    NEXT_ITEM=$((NEXT_ITEM + 1))
+}
+
+step_question() {
+    local row=$NEXT_ITEM plain="$1"
+    # strip the yellow colour marker for the plain transcript
+    plain="${plain#"${YELLOW}"}"; plain="${plain%"${RESET}"}"
+    log_line "  $plain"
+    if [ "$PLAIN" = 1 ]; then
+        printf '%s\n' "$1" >&3
+    else
+        paint_line "$row" "$1"
+    fi
+    NEXT_ITEM=$((NEXT_ITEM + 1))
+}
+
+step_hint() {  # $1 = message; waits only on an interactive terminal
+    local msg="${1:-Press Enter to continue...}"
+    [ -t 0 ] || return 0
+    if [ "$PLAIN" = 1 ]; then
+        printf '\n%s ' "$msg" >&3
+        read -r _ || true
+        printf '\n' >&3
+        return
+    fi
+    local row=$((NEXT_ITEM + 1)) cm
+    [ "$row" -gt $((SEP - 1)) ] && row=$((SEP - 1))
+    cm="$(clip_line "$msg")"
+    at "$row" 1; clr_line; printf '%s%s%s' "$DIM" "$cm" "$RESET" >&3
+    at "$row" $(( ${#cm} + 1 ))
+    read -r _ || true
+    at "$row" 1; clr_line
+}
+
+repaint() {
+    [ "$PLAIN" = 1 ] && return
+    [ -n "${STEP_TITLE:-}" ] || return
+    ui_clear
+    paint_header
+    ui_region "$LOG_TOP" "$ROWS"
+    local r
+    for ((r = 5; r < SEP; r++)); do
+        if [ -n "${STEP_AT[$r]:-}" ]; then
+            at "$r" 1; clr_line; printf '%s' "${STEP_AT[$r]}" >&3
+        fi
+    done
+    redraw_log
+    at "$ROWS" 1
+}
+
+use_plain_question() { # paint a question at the top and read the answer
+    local text="$1" def="${2:-}" prompt ans=''
+    step_question "${YELLOW}? $text${RESET}"
+    if [ -n "$def" ]; then prompt="[$def]"; fi
+    if [ "$PLAIN" = 1 ]; then
+        printf '  %s: ' "${prompt:-}" >&3
+        read -r ans || ans=''
+        printf '\n' >&3
+    else
+        at "$ROWS" 1; clr_line
+        printf '%s%s%s ' "$DIM" "${prompt:-}" "$RESET" >&3
+        read -r ans || ans=''
+    fi
+    REPLY="${ans:-$def}"
+}
+
+ui_confirm() {  # $1 = question, $2 = default y|n. 0 = yes
+    local q="$1" d="${2:-n}" prompt ans
+    if [ "$d" = y ]; then prompt='[Y/n]'; else prompt='[y/N]'; fi
+    step_question "${YELLOW}? $q${RESET}"
+    if [ "$PLAIN" = 1 ]; then
+        printf '  %s: ' "$prompt" >&3
+        read -r ans || ans=''
+        printf '\n' >&3
+    else
+        at "$ROWS" 1; clr_line
+        printf '%s%s: %s' "$DIM" "$prompt" "$RESET" >&3
+        read -r ans || ans=''
+    fi
+    ans="${ans:-$d}"
+    case "$ans" in [Yy]*) return 0 ;; *) return 1 ;; esac
+}
+
+ask() { # ask PROMPT [DEFAULT] -> answer in $REPLY
+    use_plain_question "$1" "${2:-}"
+}
+ask_yn() { # ask_yn PROMPT [y|n] -> 0 for yes
+    ui_confirm "$1" "${2:-y}"
+}
+
+finish_screen() {  # $@ = message lines
+    ui_clear
+    if [ "$PLAIN" = 1 ]; then
+        printf '\n%s\n' "$RULE" >&3
+        local ln
+        for ln in "$@"; do printf '  %s\n' "$ln" >&3; done
+        printf '%s\n\n' "$RULE" >&3
+        return 0
+    fi
+    printf '\n%s\n\n' "$RULE" >&3
+    local ln
+    for ln in "$@"; do printf '  %s\n' "$ln" >&3; done
+    printf '\n%s\n' "$RULE" >&3
+    if [ -t 0 ]; then
+        printf '\nPress Enter to continue... ' >&3
+        read -r _ || true
+    fi
+    printf '\n' >&3
+}
+
+fail_exit() {  # stop with the error visible and the screen restored
+    cleanup
+    printf '\n%s✗ %s%s\n\n' "$RED" "$1" "$RESET" >&3
+    printf '%sNothing was changed (or the change was refused above).%s\n\n' "$DIM" "$RESET" >&3
+    exit 1
+}
+die() { fail_exit "$*"; }
+
+cleanup() {
+    [ "$CLEANED" = 1 ] && return 0
+    CLEANED=1
+    [ -n "${CTL:-}" ] && [ -n "${target:-}" ] && ssh -o "ControlPath=$CTL" -O exit "$target" >/dev/null 2>&1
+    [ -n "$W" ] && rm -rf "$W"
+    if [ "$PLAIN" = 0 ]; then printf '\033[r\033[?7h%s\n' "$RESET" >&3; fi
+}
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT TERM
+[ "$PLAIN" = 0 ] && printf '\033[?7l' >&3
+
+say() { emit "$*"; }
+step() { emit ""; emit "== $*"; }
 
 require_tools() { # require_tools CMD...
     local miss='' c
@@ -42,24 +357,6 @@ usage() {
     printf 'The zoo and this PiDP-10 must reach each other over UDP: the same local network,\n'
     printf 'or a VPN such as Tailscale.  Over the open internet that needs port forwarding\n'
     printf 'and is not something this script sets up.\n'
-}
-
-cleanup() {
-    [ -n "${CTL:-}" ] && [ -n "${target:-}" ] && ssh -o "ControlPath=$CTL" -O exit "$target" >/dev/null 2>&1
-    [ -n "$W" ] && rm -rf "$W"
-}
-trap cleanup EXIT
-
-ask() { # ask PROMPT [DEFAULT] -> the answer on stdout
-    local prompt=$1 def=${2-} ans=''
-    if [ -n "$def" ]; then read -r -p "$prompt [$def]: " ans || ans=''
-    else read -r -p "$prompt: " ans || ans=''; fi
-    printf '%s' "${ans:-$def}"
-}
-ask_yn() { # ask_yn PROMPT [y|n] -> 0 for yes
-    local ans
-    ans=$(ask "$1 (y/n)" "${2:-y}")
-    case "$ans" in [Yy]*) return 0;; *) return 1;; esac
 }
 
 jget() { # jget FILE dotted.key -> value (empty when null/missing)
@@ -204,10 +501,10 @@ PY
 zssh() { ssh -n "${SSHOPTS[@]}" "$target" "$@"; }
 
 zjson() { # zjson OUT SUBCOMMAND... -> arpa SUBCOMMAND on the zoo, JSON in OUT
-    local out=$1; shift
+    local out=$1 l; shift
     if ! zssh "cd $zpath && ./arpa $*" > "$out" 2> "$out.err"; then
-        say "the zoo command failed: arpa $*"
-        sed -n '1,8p' "$out.err" >&2
+        emit "the zoo command failed: arpa $*"
+        while IFS= read -r l; do emit "$l"; done < "$out.err"
         die "cannot continue without the zoo"
     fi
 }
@@ -242,18 +539,15 @@ zoo_build_check() { # zoo_build_check [ask|warn] -> 1 when user declines to go o
     local mode=${1:-warn}
     ZOO_STALE=$(zoo_stale_sources)
     [ -n "$ZOO_STALE" ] || return 0
-    say ""
-    say "WARNING: the zoo's compiled simulators are older than its arpanet-zoo sources:"
-    say "  $ZOO_STALE"
-    say "On the zoo, build them:  cd $zpath && ./arpa build"
-    say "and restart its IMPs and hosts to use them (see the arpanet-zoo README)."
-    say "With the old simulators, hosts stay off the net after an IMP restart until"
-    say "someone restarts them by hand (a PiDP-10 host included)."
+    step_note "${YELLOW}The zoo's compiled simulators are older than its sources.${RESET}"
+    step_note "On the zoo run: cd $zpath && ./arpa build"
+    step_note "${DIM}(then its IMPs use the new ones; old ones leave hosts off the net)${RESET}"
+    emit "stale zoo sources: $ZOO_STALE"
     if [ "$mode" = ask ]; then
         if [ "$DRY" = 1 ]; then
-            say "[dry-run] would ask whether to continue anyway"
+            emit "[dry-run] would ask whether to continue anyway"
         elif ! ask_yn "Continue anyway with the zoo's old simulators?" n; then
-            say "update the zoo first (cd $zpath && ./arpa build), then run this again"
+            emit "update the zoo first (cd $zpath && ./arpa build), then run this again"
             return 1
         fi
     fi
@@ -280,32 +574,35 @@ priv_missing() { # finds simulator binaries without setuid or cap_sys_nice
 }
 
 priv_offer() { # warnings and, when asked, restores the setuid/cap bits (sudo)
-    priv_missing && return 0
-    say ""
-    say "The simulator binaries have lost their setuid/cap_sys_nice privileges:"
-    say "  $PRIV_MISSING"
-    say "(a git update replaces the binary files, git does not carry those bits;"
-    say "the front panel needs them)."
-    if [ "$DRY" = 1 ]; then
-        say "[dry-run] would offer to restore them (sudo chmod +s, setcap cap_sys_nice+ep)"
+    if priv_missing; then
+        step_item "Simulator privileges: OK"
         return 0
     fi
-    say "Restoring them needs sudo (setuid root and cap_sys_nice on the real files)."
+    step_note "${YELLOW}The simulator binaries have lost their front-panel privileges.${RESET}"
+    emit "missing on: $PRIV_MISSING"
+    emit "a git update replaces the binary files and drops the setuid bit and cap_sys_nice;"
+    emit "the front panel needs them (run install/install.sh to restore them permanently)."
+    if [ "$DRY" = 1 ]; then
+        emit "[dry-run] would offer to restore them (sudo chmod +s, setcap cap_sys_nice+ep)"
+        return 0
+    fi
     if ask_yn "Restore the simulator privileges now (sudo)?" y; then
-        local f b real
+        local f b real seen=""
         for f in $PRIV_MISSING; do
             b="$P/bin/$f"; real=$(readlink -f "$b")
+            case " $seen " in *" $real "*) continue ;; esac
+            seen="$seen $real"
             sudo chmod +s "$real" || die "sudo chmod +s $real failed"
             sudo setcap cap_sys_nice+ep "$real" || die "sudo setcap cap_sys_nice+ep $real failed"
         done
         if priv_missing; then
-            say "privileges are set (setuid + cap_sys_nice)"
+            step_item "Simulator privileges restored"
         else
-            say "warning: simulator privileges still missing: $PRIV_MISSING"
-            say "run install/install.sh later to restore them"
+            step_item "Simulator privileges still missing: $PRIV_MISSING" bad
+            step_note "run install/install.sh later to fix that"
         fi
     else
-        say "not restored: the front panel may stay dark until you run install/install.sh"
+        step_note "${YELLOW}Not restored — the front panel may stay dark.${RESET}"
     fi
 }
 
@@ -318,11 +615,12 @@ connect_zoo() { # connect_zoo [auto]
     if [ "$mode" = auto ] && [ -n "$saved_t" ]; then
         t=$saved_t; pth=${saved_p:-~/arpanet-zoo}
     else
-        say "The PiDP-10 talks to the arpanet-zoo server over ssh to see its network"
-        say "description and to make this PiDP-10 one of the zoo's external hosts."
-        say "(The zoo is not started or stopped from here.)"
-        t=$(ask "SSH login on the zoo server (user@host)" "${saved_t:-}")
-        pth=$(ask "arpanet-zoo directory on that server" "${saved_p:-~/arpanet-zoo}")
+        step_note "${DIM}The zoo runs on another machine; this Pi talks to it over ssh.${RESET}"
+        step_note "${DIM}The zoo is not started or stopped from here.${RESET}"
+        ask "SSH login on the zoo server (user@host)" "${saved_t:-}"
+        t=$REPLY
+        ask "arpanet-zoo directory on that server" "${saved_p:-~/arpanet-zoo}"
+        pth=$REPLY
     fi
     [ -n "$t" ] || die "no ssh login given"
     [ -n "$pth" ] || die "no zoo directory given"
@@ -330,7 +628,8 @@ connect_zoo() { # connect_zoo [auto]
     CTL="${TMPDIR:-/tmp}/pidp10-zoo-ssh.$$"
     SSHOPTS=(-o ControlMaster=auto -o "ControlPath=$CTL" -o ControlPersist=300
              -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
-    say "connecting to $target (ssh asks for its password if it needs one)..."
+    emit "connecting to $target (ssh asks for its password if it needs one)..."
+    [ "$PLAIN" = 0 ] && at "$ROWS" 1
     if ! zssh true >/dev/null 2>&1; then
         die "could not log in to $target over ssh; check the login name, host and password (try: ssh $target)"
     fi
@@ -340,7 +639,8 @@ connect_zoo() { # connect_zoo [auto]
     if ! zssh "cd $zpath && ./arpa external --help >/dev/null 2>&1"; then
         die "$target:$zpath: this arpanet-zoo has no 'arpa external' - it is older than the external-host support. On the zoo: git pull && ./arpa build, restart its nodes; see its README 'A real machine as a host'"
     fi
-    say "connected: $target, arpanet-zoo at $zpath"
+    repaint
+    step_item "Connected to $target: arpanet-zoo at $zpath"
     [ "$DRY" = 1 ] || state_edit ssh "$target" "$zpath"
 }
 
@@ -414,15 +714,15 @@ ensure_zoo_host_stopped() { # ensure_zoo_host_stopped HOST WHY (uses $W, asks, s
     sidx=$(idx_of_host "$W/status.json" "$host")
     spid=''; [ -n "$sidx" ] && spid=$(jget "$W/status.json" "hosts.$sidx.pid")
     [ -z "$spid" ] && return 0
-    say "$host is running on the zoo (pid $spid): $why"
+    step_note "$host is running on the zoo (pid $spid): $why"
     ask_yn "Stop $host on the zoo now (arpa down $host)?" y || die "stop $host on the zoo first (arpa down $host), then run this again"
-    say "zoo: arpa down $host"
+    emit "zoo: arpa down $host"
     zssh "cd $zpath && ./arpa down $host" >/dev/null 2>&1 || die "arpa down $host failed on the zoo"
     sleep 2
     zjson "$W/status.json" status --json
     spid=$(status_pid "$host")
     [ -z "$spid" ] || die "$host did not stop on the zoo: check 'arpa status' there"
-    say "$host is stopped on the zoo"
+    step_item "$host stopped on the zoo"
 }
 
 sync_images() { # sync_images SYS HOST LIST-INDEX
@@ -431,7 +731,7 @@ sync_images() { # sync_images SYS HOST LIST-INDEX
     local stage old='' old_total=0 sz l i sidx spid media
 
     imgs=$(conf_get "$sys" images)
-    [ -n "$imgs" ] || { say "disk images: no images= list in systems/$sys/zoo.conf, nothing to sync"; return 0; }
+    [ -n "$imgs" ] || { step_note "${YELLOW}no images= list in systems/$sys/zoo.conf, nothing to sync${RESET}"; return 0; }
 
     zsha=$(jget "$W/list.json" "hosts.$idx.installed_image.sha256")
     zrel=$(jget "$W/list.json" "hosts.$idx.installed_image.release")
@@ -443,26 +743,26 @@ sync_images() { # sync_images SYS HOST LIST-INDEX
     missing=${missing# }
 
     if [ -z "$missing" ] && [ -n "$zsha" ] && [ "$lsha" = "$zsha" ] && [ "$lrel" = "$zrel" ]; then
-        say "disk images: up to date with the zoo ($zrel, sha256 ${zsha:0:16}...)"
+        step_item "Disk images up to date with the zoo ($zrel)"
         return 0
     fi
 
     if [ -z "$missing" ]; then
-        if [ -z "$lsha" ]; then say "disk images: already on this Pi, but no provenance is recorded here"
-        else say "disk images: the zoo's copy differs from this Pi's"; fi
-        say "  zoo:     ${zrel:-?} ${zsha:0:16}... (${zfile:-?})"
-        say "  this Pi: ${lrel:-?} ${lsha:0:16}..."
-        if [ "$DRY" = 1 ]; then say "[dry-run] would ask whether to replace the disk images from the zoo"; return 0; fi
+        if [ -z "$lsha" ]; then step_note "Disk images are here already, but no provenance is recorded"
+        else step_note "The zoo's copy of the disk images differs from this Pi's"; fi
+        emit "zoo:     ${zrel:-?} ${zsha:0:16}... (${zfile:-?})"
+        emit "this Pi: ${lrel:-?} ${lsha:0:16}..."
+        if [ "$DRY" = 1 ]; then emit "[dry-run] would ask whether to replace the disk images from the zoo"; return 0; fi
         if ! ask_yn "Replace this Pi's $sys disk images with the zoo's copy?" n; then
-            say "keeping the disk images already on this Pi"
+            step_item "Keeping the disk images already on this Pi"
             return 0
         fi
     else
-        say "disk images: missing on this Pi <to run $host>: $missing"
+        step_note "disk images: missing on this Pi <to run $host>: $missing"
         if [ "$installed" != true ] || [ -z "$zsha" ]; then
             die "the zoo has no installed disk image for $host to copy: on the zoo, install it first (arpa images ... or start $host once there); nothing copied"
         fi
-        if [ "$DRY" = 1 ]; then say "[dry-run] would copy from the zoo: $imgs"; return 0; fi
+        if [ "$DRY" = 1 ]; then emit "[dry-run] would copy from the zoo: $imgs"; return 0; fi
     fi
 
     # the host must be stopped on the zoo while its disk files are copied
@@ -496,9 +796,10 @@ sync_images() { # sync_images SYS HOST LIST-INDEX
 
     stage="$dir/.zoo-staging"
     rm -rf "$stage"; mkdir -p "$stage" || die "cannot create $stage"
-    say "copying $imgs ($(( (total + 1048575) / 1048576 )) MB) from the zoo's $media ..."
+    step_note "Copying $(printf '%s' "$imgs") ($(( (total + 1048575) / 1048576 )) MB) from the zoo; progress in the log below"
+    emit "copying from $media: $imgs"
     for f in $imgs; do
-        say "  scp $media/$f"
+        emit "  scp $media/$f"
         if ! scp -q -o "ControlPath=$CTL" "$target:$media/$f" "$stage/$f"; then
             rm -rf "$stage"
             die "copy of $f failed; the disk images on this Pi are untouched"
@@ -511,7 +812,7 @@ sync_images() { # sync_images SYS HOST LIST-INDEX
             die "checksum mismatch for $f ($l, wanted ${ZSHA[$f]}); the disk images on this Pi are untouched"
         fi
     done
-    say "checksums: all $imgs match the zoo's sha256 values"
+    emit "checksums: all $imgs match the zoo's sha256 values"
 
     for f in $imgs; do
         if [ -e "$dir/$f" ]; then old="$old $f"; old_total=$((old_total + $(stat -c %s "$dir/$f"))); fi
@@ -519,22 +820,25 @@ sync_images() { # sync_images SYS HOST LIST-INDEX
     old=${old# }
     if [ -n "$old" ]; then
         if [ "${free_kb:-0}" -lt $(( (total + old_total + 1023) / 1024 + 20480 )) ]; then
-            say "not enough free space to keep the old disks as well: removing them"
+            emit "not enough free space to keep the old disks as well: removing them"
             for f in $old; do rm -f "$dir/$f"; done
+            step_note "Old disk images replaced"
         elif ask_yn "Keep the old disk images as a backup in systems/$sys.bak-$TODAY/?" n; then
             local bak="$P/systems/$sys.bak-$TODAY"
             mkdir -p "$bak"
             for f in $old; do mv "$dir/$f" "$bak/$f"; done
-            say "old disk images kept in $bak"
+            step_note "Old disk images kept in systems/$sys.bak-$TODAY/"
         else
             for f in $old; do rm -f "$dir/$f"; done
+            step_note "Old disk images replaced"
         fi
     fi
 
     mv "$stage"/* "$dir/" || die "could not move the new disk images into $dir"
     rmdir "$stage"
     state_edit image "$sys" "$zfile" "$zsha" "$zrel"
-    say "disk images: $sys now has the zoo's $zrel image (sha256 ${zsha:0:16}...)"
+    step_item "Disk images: $sys now has the zoo's $zrel image"
+    emit "sha256 ${zsha:0:16}... ($zfile)"
 }
 
 restart_imp() { # restart_imp IMP TAKE-HOST-NAME
@@ -581,7 +885,7 @@ PY
         sleep 3
     fi
     zjson "$W/status.json" status --json
-    python3 - "$W/status.json" "$imp" "$targ" <<'PY'
+    while IFS= read -r l; do emit "$l"; done < <(python3 - "$W/status.json" "$imp" "$targ" <<'PY'
 import json, sys
 st = json.load(open(sys.argv[1])); imp = int(sys.argv[2]); tgt = sys.argv[3].upper()
 out = []
@@ -591,33 +895,39 @@ for h in (st.get('hosts') or []):
 if out:
     print('Other hosts on IMP %d right now: %s' % (imp, ', '.join(out)))
 PY
-    say "Please note: after an IMP restart its hosts go off the net for a moment and come"
-    say "back by themselves - about two minutes for ITS.  No need to restart them."
+)
+    emit "Please note: after an IMP restart its hosts go off the net for a moment and come"
+    emit "back by themselves - about two minutes for ITS.  No need to restart them."
 }
 
-next_steps() { # next_steps SYS
-    local sys=$1 num
+finish_next_steps() { # finish_next_steps SYS
+    local sys=$1 num oct
     num=$(awk -v s="$sys" '$2 == s {print $1; exit}' "$P/systems/selections" 2>/dev/null)
-    say ""
-    say "Next, on this PiDP-10: boot $sys as usual -"
+    oct=$(conf_get "$sys" octal)
+    local lines=()
+    lines+=("${GREEN}Ready: $sys is now a host of the zoo.${RESET}")
+    lines+=("")
     if [ -n "$num" ]; then
-        say "  pdpcontrol start $num     (or selection $num on the front panel)"
+        lines+=("Boot it on this PiDP-10:  pdpcontrol start $num")
+        lines+=("(or selection $num on the front panel)")
     else
-        say "  its selection number on the front panel (see systems/selections)"
+        lines+=("Boot it with its selection number on the front panel")
     fi
-    say "The boot script prints the zoo link (pidp10-zoo-preflight) before it starts"
-    say "the machine; the zoo shows $sys up when its IMP sees the host ready."
+    lines+=("The boot script prints the zoo link before it starts the machine.")
+    lines+=("The zoo shows $sys up when its IMP sees the host ready.")
     if [ "$(conf_get "$sys" its_boot)" = yes ]; then
-        say ""
-        say "Bring up ITS at the DSKDMP prompt on the console:"
-        say "  its <CR>   IMPUS=$(conf_get "$sys" octal) <CR>   ESC G"
-        say "(console: pdp con, pdp telcon, pdp view, or telnet localhost 1025)"
+        lines+=("")
+        lines+=("Bring up ITS at the DSKDMP prompt on the console:")
+        lines+=("  its <CR>   IMPUS=$oct <CR>   ESC G")
+        lines+=("Console: pdp con, pdp telcon, pdp view, or telnet localhost 1025")
     fi
+    finish_screen "${lines[@]}"
 }
 
 do_configure() {
-    local want_sys=${1:-} sys='' host oct zoct idx seg cfg ext la imp myaddr_old
-    local s h o num ans
+    local want_sys=${1:-} sys='' host oct zoct idx seg cfg ext la imp
+    local s h o num ans line hi hp ip impaddr ipfrom cmd
+    local others o
 
     require_tools ssh scp python3 sha256sum tee
     if [ "$(id -u)" = 0 ]; then die "run this as the user who owns /opt/pidp10, not as root"; fi
@@ -630,46 +940,58 @@ do_configure() {
     running=$(ps -eo comm= | grep -Ex 'pidp10|pdp10-ka|pdp10-ki|pdp10-kl' | head -1)
     [ -z "$running" ] || die "the PiDP-10 is running ($running): stop it first (pdpcontrol stop); to look without changing anything use --status or --check"
 
-    priv_offer
-
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
-    step "Talking to the arpanet-zoo"
-    connect_zoo ask
-    if ! zoo_build_check ask; then return 0; fi
-    get_zoo
-    say "the zoo's current profile: $profile"
+    LOG_ON=1; STEP_TITLE=""; BUF=()
+    emit "pidp10-2-zoo.sh  $TODAY  (transcript: $LOG)"
 
+    # 1 ---------------------------------------------------- connect to zoo
+    step_begin 1 5 "Getting ready"
+    priv_offer
+    connect_zoo ask
+    if ! zoo_build_check ask; then
+        finish_screen "${YELLOW}Stopped: update the zoo first.${RESET}" \
+            "On the zoo: cd ~/arpanet-zoo && ./arpa build" \
+            "Then run this script again."
+        return 0
+    fi
+    get_zoo
+    step_item "Zoo profile: $profile"
+
+    # 2 ----------------------------------------------------- choose host
+    step_begin 2 5 "Choosing the host"
     detect_myaddr
     if [ -n "${route_src:-}" ] && [ "$route_src" != "${ssh_client:-}" ]; then
-        say "this Pi reaches the zoo from $route_src; ssh shows this Pi as ${ssh_client:-?}"
+        emit "this Pi reaches the zoo from $route_src; ssh shows this Pi as ${ssh_client:-?}"
     elif [ -n "${route_src:-}" ]; then
-        say "this Pi reaches the zoo from $route_src"
+        emit "this Pi reaches the zoo from $route_src"
     elif [ -n "${ssh_client:-}" ]; then
-        say "ssh shows this Pi as $ssh_client"
+        emit "ssh shows this Pi as $ssh_client"
     else
-        say "this Pi's address is ${MYADDR_DETECTED:-?} (from hostname -I)"
+        emit "this Pi's address is ${MYADDR_DETECTED:-?} (from hostname -I)"
     fi
-    MYADDR=$(ask "IPv4 address of this PiDP-10 that the zoo should send IMP traffic to" "${MYADDR_DETECTED:-}")
+    ask "IPv4 address of this PiDP-10 that the zoo should send IMP traffic to" "${MYADDR_DETECTED:-}"
+    MYADDR=$REPLY
     is_ipv4 "$MYADDR" || die "'$MYADDR' is not an IPv4 address"
+    step_item "This PiDP-10's address: $MYADDR"
     if [ -n "${ssh_client:-}" ] && [ "$ssh_client" != 127.0.0.1 ] && [ "$ssh_client" != "$MYADDR" ]; then
-        say "note: ssh comes from $ssh_client, the zoo will be told to send to $MYADDR"
+        emit "note: ssh comes from $ssh_client, the zoo will be told to send to $MYADDR"
     fi
 
     if [ -z "$sys" ]; then
+        step_note "Which host should this PiDP-10 be? (zoo profile: $profile)"
         while :; do
-            say ""
-            say "What host should this PiDP-10 be? (zoo profile: $profile)"
             num=0
             for s in $(list_systems); do
                 num=$((num + 1))
                 h=$(conf_get "$s" host); o=$(conf_get "$s" octal)
-                printf '  %d) %-8s %-6s (%s): %s\n' "$num" "$s" "$h" "$o" "$(host_info "$h")"
+                step_note "$num) $s — $h ($o): $(host_info "$h")"
             done
-            ans=$(ask "Number or name" "")
+            ask "Number or name" ""
+            ans=$REPLY
             case "$ans" in
                 '') die "no host chosen" ;;
-                *[!0-9]*) sys=$(resolve_sys "$ans") || { say "not a known system: $ans"; continue; } ;;
-                *) [ "$ans" -ge 1 ] && [ "$ans" -le "$num" ] || { say "choose 1..$num"; continue; }
+                *[!0-9]*) sys=$(resolve_sys "$ans") || { step_note "${YELLOW}not a known system: $ans${RESET}"; continue; } ;;
+                *) [ "$ans" -ge 1 ] && [ "$ans" -le "$num" ] || { step_note "${YELLOW}choose 1..$num${RESET}"; continue; }
                    s=$(list_systems | sed -n "${ans}p"); sys=$s ;;
             esac
             [ -n "$sys" ] && break
@@ -678,8 +1000,7 @@ do_configure() {
 
     host=$(conf_get "$sys" host); oct=$(conf_get "$sys" octal)
     [ -n "$host" ] || die "systems/$sys/zoo.conf has no host="
-    say ""
-    say "This PiDP-10 will be $host ($(printf '0%s' "$oct")) of the zoo's profile '$profile'."
+    step_item "This PiDP-10 will be $host ($(printf '0%s' "$oct"))"
 
     idx=$(idx_of_host "$W/list.json" "$host")
     if [ -z "$idx" ]; then
@@ -697,14 +1018,13 @@ do_configure() {
     ext=$(jget "$W/list.json" "hosts.$idx.external")
     la=$(jget "$W/list.json" "hosts.$idx.link_address")
     if [ "$ext" = true ] && [ -n "$la" ] && [ "$la" != "$MYADDR" ]; then
-        say "$host is already an external host at $la (another machine)."
+        step_note "$host is already an external host at $la (another machine)."
         if ! ask_yn "Point it at this PiDP-10 ($MYADDR) instead?" n; then
-            say "left the zoo unchanged"
+            finish_screen "Left the zoo unchanged." ""
             return 0
         fi
     fi
 
-    local others o
     others=$(python3 - "$STATE" "$sys" <<'PY'
 import json, sys
 try:
@@ -717,60 +1037,67 @@ for one, e in (d.get('systems') or {}).items():
 PY
 )
     if [ -n "$others" ]; then
-        say "Also set up at this PiDP-10: $(printf '%s' "$others" | sed 's/:/ (/; s/$/)/' | tr '\n' ' ')"
-        say "(several hosts can be set up here; only one can be booted at a time - the zoo"
-        say "shows the others down while another is booted)"
+        step_note "Also set up at this PiDP-10: $(printf '%s' "$others" | sed 's/:/ (/; s/$/)/' | tr '\n' ' ')"
+        step_note "${DIM}(one host can be booted at a time; the zoo shows the others down)${RESET}"
         if ! ask_yn "Keep them set up too?" y; then
-            say "release them first, then run this again:"
-            for o in $others; do say "  pidp10-2-zoo.sh --undo ${o%%:*}"; done
+            emit "release them first, then run this again:"
+            for o in $others; do emit "  pidp10-2-zoo.sh --undo ${o%%:*}"; done
+            finish_screen "Left everything unchanged."
             return 0
         fi
     fi
 
+    # 3 -------------------------------------------------------------- plan
     imp=$(jget "$W/list.json" "hosts.$idx.address.imp")
-    step "Plan"
-    say "This is what the script will do for $host ($(printf '0%s' "$oct")):"
-    say "  - copy $host's disk images from the zoo to this Pi"
-    say "  - tell the zoo to send $host's traffic to this PiDP-10 ($MYADDR)"
-    say "  - restart IMP ${imp:-?} there: the other hosts on it are back in about two minutes"
-    say "Type y to go ahead."
+    step_begin 3 5 "Plan"
+    step_note "  - Copy $host's disk images from the zoo to this Pi"
+    step_note "  - Tell the zoo to send $host's traffic to this PiDP-10 ($MYADDR)"
+    step_note "  - Restart IMP ${imp:-?} there: its other hosts return in about two minutes"
+    step_note "Type y to go ahead."
     if [ "$DRY" = 0 ]; then
-        ask_yn "Go ahead?" y || { say "left everything unchanged"; return 0; }
+        if ! ask_yn "Go ahead?" y; then
+            finish_screen "Left everything unchanged."
+            return 0
+        fi
     fi
 
-    step "Disk images"
+    # 4 ------------------------------------------------------- disk images
+    step_begin 4 5 "Disk images"
     sync_images "$sys" "$host" "$idx"
 
     if [ "$DRY" = 1 ]; then
-        say ""
-        say "[dry-run] would make $host ($(printf '0%s' "$oct")) external at $MYADDR on the zoo:"
-        say "  zoo: arpa external $host $MYADDR $( [ "$(conf_get "$sys" old_telnet)" = yes ] && echo '--old-telnet ' )--json"
-        say "  zoo: restart IMP from the zoo's response (only that IMP; its hosts)"
-        say "  Pi:  write systems/$sys/zoo-imp.do (the at -u imp line from the zoo)"
-        say "[dry-run] nothing was changed"
+        step_begin 5 5 "Setting up the zoo link"
+        emit "[dry-run] would make $host ($(printf '0%s' "$oct")) external at $MYADDR on the zoo:"
+        emit "  zoo: arpa external $host $MYADDR $( [ "$(conf_get "$sys" old_telnet)" = yes ] && echo '--old-telnet ' )--json"
+        emit "  zoo: restart IMP from the zoo's response (only that IMP; its hosts)"
+        emit "  Pi:  write systems/$sys/zoo-imp.do (the at -u imp line from the zoo)"
+        finish_screen "${YELLOW}[dry-run] nothing was changed.${RESET}" \
+            "Would set up $host ($(printf '0%s' "$oct")) at $MYADDR on the zoo." \
+            "See the lines above for the exact commands."
         return 0
     fi
 
+    # 5 ----------------------------------------------------- zoo link
+    step_begin 5 5 "Setting up the zoo link"
     ensure_zoo_host_stopped "$host" "arpa external wants a host that is stopped there."
 
-    step "Making $host an external host of the zoo"
-    local cmd="external $host $MYADDR"
+    cmd="external $host $MYADDR"
     [ "$(conf_get "$sys" old_telnet)" = yes ] && cmd="$cmd --old-telnet"
     [ -n "${IMPADDR_OPT:-}" ] && cmd="$cmd --imp-address $IMPADDR_OPT"
     cmd="$cmd --json"
-    say "zoo: ./arpa $cmd"
+    emit "zoo: ./arpa $cmd"
     if ! zssh "cd $zpath && ./arpa $cmd" > "$W/ext.json" 2> "$W/ext.err"; then
-        sed -n '1,8p' "$W/ext.err" >&2
+        while IFS= read -r line; do emit "$line"; done < "$W/ext.err"
         die "the zoo refused 'arpa $cmd' (see above); nothing on this Pi was changed"
     fi
-    local line imp hi hp ip impaddr ipfrom
     line=$(jget "$W/ext.json" simh); imp=$(jget "$W/ext.json" imp); hi=$(jget "$W/ext.json" hi)
     hp=$(jget "$W/ext.json" host_port); ip=$(jget "$W/ext.json" imp_port)
     impaddr=$(jget "$W/ext.json" imp_address); ipfrom=$(jget "$W/ext.json" imp_address_from)
     [ -n "$line" ] || die "the zoo's arpa external gave no simulator line; check the zoo (nothing written here yet)"
-    say "zoo: $host is external at $MYADDR: IMP $imp hi$hi; host port $hp, IMP port $ip"
-    say "zoo: the real machine sends to $impaddr ($ipfrom)"
-    say "zoo: this Pi's simulator line: $line"
+    step_item "$host is an external host on the zoo at $MYADDR"
+    emit "zoo: $host is external at $MYADDR: IMP $imp hi$hi; host port $hp, IMP port $ip"
+    emit "zoo: the real machine sends to $impaddr ($ipfrom)"
+    emit "zoo: this Pi's simulator line: $line"
 
     # the Pi's side: one at -u imp line, taken from the zoo's JSON
     {
@@ -779,28 +1106,28 @@ PY
         echo "; set up $TODAY; this Pi's address $MYADDR; the zoo sends from $impaddr"
         echo "$line"
     } > "$P/systems/$sys/zoo-imp.do" || die "cannot write systems/$sys/zoo-imp.do"
-    say "Pi:  wrote systems/$sys/zoo-imp.do:  $line"
+    step_item "Wrote systems/$sys/zoo-imp.do"
+    emit "Pi:  systems/$sys/zoo-imp.do:  $line"
     state_edit system "$sys" "$W/ext.json" "$profile" "$MYADDR"
 
     if [ "$(jget "$W/ext.json" imp_running)" = true ]; then
-        say ""
-        say "IMP $imp is running on the zoo: it takes the new address when restarted"
-        say "(arpa down imp$imp; arpa up imp$imp).  Only IMP $imp is touched; the other"
-        say "IMPs and their hosts stay up."
+        step_note "IMP $imp is running on the zoo; it takes the new address after a restart."
         if ask_yn "Restart IMP $imp now (its hosts reconnect by themselves)?" y; then
             restart_imp "$imp" "$host"
+            step_item "IMP $imp restarted on the zoo"
+            step_note "${DIM}Its other hosts are back in about two minutes — no need to restart them.${RESET}"
         else
-            say "not restarted: do it before booting $sys: on the zoo, arpa down imp$imp; arpa up imp$imp"
+            step_note "${YELLOW}Not restarted: on the zoo run arpa down imp$imp and arpa up imp$imp.${RESET}"
         fi
     else
-        say "zoo: IMP $imp is not running; it will use the new address when you start the zoo."
+        step_note "IMP $imp is not running; it will use the new address when the zoo starts."
     fi
 
-    next_steps "$sys"
+    finish_next_steps "$sys"
 }
 
 do_undo() {
-    local sys host oct idx ext la myaddr sidx was_ext=0
+    local sys host oct idx ext la myaddr was_ext=0 impno line
     sys=$(resolve_sys "${1:-}") || die "usage: pidp10-2-zoo.sh --undo <system> (known: $(list_systems | tr '\n' ' '))"
     host=$(conf_get "$sys" host); oct=$(conf_get "$sys" octal)
     [ -n "$host" ] || die "systems/$sys/zoo.conf has no host="
@@ -810,120 +1137,155 @@ do_undo() {
     running=$(ps -eo comm= | grep -Ex 'pidp10|pdp10-ka|pdp10-ki|pdp10-kl' | head -1)
     [ -z "$running" ] || die "the PiDP-10 is running ($running): stop it first (pdpcontrol stop); to look without changing anything use --check"
 
-    priv_offer
-
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
-    step "Talking to the arpanet-zoo"
+    LOG_ON=1; STEP_TITLE=""; BUF=()
+    emit "pidp10-2-zoo.sh --undo $sys  $TODAY  (transcript: $LOG)"
+
+    # 1 ---------------------------------------------------- connect to zoo
+    step_begin 1 3 "Getting ready"
+    priv_offer
     connect_zoo auto
-    if ! zoo_build_check ask; then return 0; fi
+    if ! zoo_build_check ask; then
+        finish_screen "${YELLOW}Stopped: update the zoo first.${RESET}" \
+            "On the zoo: cd ~/arpanet-zoo && ./arpa build" \
+            "Then run this script again."
+        return 0
+    fi
     get_zoo
-    say "the zoo's current profile: $profile"
+    step_item "Zoo profile: $profile"
     myaddr=$(jget "$STATE" "systems.$sys.my_address")
 
+    # 2 -------------------------------------------------------------- plan
+    step_begin 2 3 "Plan"
     idx=$(idx_of_host "$W/list.json" "$host")
     [ -n "$idx" ] || die "the zoo's profile '$profile' has no host $host"
     ext=$(jget "$W/list.json" "hosts.$idx.external")
     la=$(jget "$W/list.json" "hosts.$idx.link_address")
     if [ "$ext" != true ]; then
-        say "$host is not an external host in profile '$profile': nothing to undo in the zoo"
+        step_item "$host is not an external host on the zoo"
+        step_note "${DIM}Only the link on this PiDP-10 is removed.${RESET}"
     else
         if [ -n "$myaddr" ] && [ "$la" != "$myaddr" ]; then
             die "$host is external at $la, not at this Pi ($myaddr): not removing that"
         fi
-        say "This makes $host the zoo's own host again:"
-        say "  zoo: arpa external $host --remove  (then its IMP is restarted; only that IMP)"
+        step_note "  - Give $host back to the zoo: arpa external $host --remove"
+        step_note "  - Restart only $host's IMP on the zoo"
+        step_note "  - Remove this PiDP-10's zoo link (systems/$sys/zoo-imp.do)"
         if [ "$DRY" = 1 ]; then
-            say "[dry-run] would remove $host's external entry and systems/$sys/zoo-imp.do; nothing changed"
+            emit "[dry-run] would remove $host's external entry and systems/$sys/zoo-imp.do"
+            finish_screen "${YELLOW}[dry-run] nothing was changed.${RESET}"
             return 0
         fi
-        ask_yn "Continue?" y || { say "left unchanged"; return 0; }
+        if ! ask_yn "Continue?" y; then
+            finish_screen "Left everything unchanged."
+            return 0
+        fi
         was_ext=1
-        say "zoo: ./arpa external $host --remove --json"
+    fi
+    if [ "$DRY" = 1 ]; then
+        finish_screen "${YELLOW}[dry-run] nothing was changed.${RESET}"
+        return 0
+    fi
+
+    # 3 ----------------------------------------------------- give back
+    step_begin 3 3 "Giving $host back to the zoo"
+    if [ "$was_ext" = 1 ]; then
+        emit "zoo: ./arpa external $host --remove --json"
         if ! zssh "cd $zpath && ./arpa external $host --remove --json" > "$W/ext.json" 2> "$W/ext.err"; then
-            sed -n '1,8p' "$W/ext.err" >&2
+            while IFS= read -r line; do emit "$line"; done < "$W/ext.err"
             die "the zoo refused 'arpa external $host --remove' (see above)"
         fi
-        say "zoo: $host is ours again (not external)"
+        step_item "$host is the zoo's own host again (not external)"
         if [ "$(jget "$W/ext.json" imp_running)" = true ]; then
-            local impno
             impno=$(python3 - "$W/list.json" "$idx" <<'PY'
 import json, sys
 h = json.load(open(sys.argv[1]))['hosts'][int(sys.argv[2])]
 print((h.get('address') or {}).get('imp', ''))
 PY
 )
-            say "IMP $impno is running: restart it to send to the zoo's own host again"
+            step_note "IMP $impno is running: it must be restarted to send to the zoo's own host."
             if ask_yn "Restart IMP $impno now (its hosts reconnect by themselves)?" y; then
                 restart_imp "$impno" "$host"
+                step_item "IMP $impno restarted on the zoo"
+                step_note "${DIM}Its other hosts are back in about two minutes — no need to restart them.${RESET}"
             else
-                say "not restarted: on the zoo, arpa down imp$impno; arpa up imp$impno"
+                step_note "${YELLOW}Not restarted: on the zoo run arpa down imp$impno and arpa up imp$impno.${RESET}"
             fi
         fi
     fi
-    if [ "$DRY" = 1 ]; then return 0; fi
     rm -f "$P/systems/$sys/zoo-imp.do"
-    say "Pi:  removed systems/$sys/zoo-imp.do"
+    step_item "Removed systems/$sys/zoo-imp.do"
+    emit "Pi:  removed systems/$sys/zoo-imp.do"
     state_edit delsystem "$sys"
     if [ "$was_ext" = 1 ]; then
-        say ""
         if ask_yn "Start the zoo's own $host again now (arpa up $host)?" y; then
-            say "zoo: ./arpa up $host"
+            emit "zoo: ./arpa up $host"
             if zssh "cd $zpath && ./arpa up $host" > "$W/up.out" 2>&1; then
-                sed -n '1,3p' "$W/up.out" | sed 's/^/  /'
-                say "zoo: $host is starting again as the zoo's own host"
+                while IFS= read -r line; do emit "  $line"; done < <(sed -n '1,3p' "$W/up.out")
+                step_item "$host is starting again as the zoo's own host"
             else
-                sed -n '1,8p' "$W/up.out" >&2
-                say "could not start $host on the zoo; do it there: cd $zpath && ./arpa up $host"
+                while IFS= read -r line; do emit "$line"; done < <(sed -n '1,8p' "$W/up.out")
+                step_item "Could not start $host on the zoo — start it there by hand" bad
             fi
         else
-            say "not started: on the zoo, run 'cd $zpath && ./arpa up $host' when you want it back"
+            step_note "${YELLOW}Not started: on the zoo run cd $zpath && ./arpa up $host when you want it back.${RESET}"
         fi
     fi
+
+    finish_screen "${GREEN}$host ($(printf '0%s' "$oct")) is back with the zoo.${RESET}" \
+        "" \
+        "This PiDP-10 no longer has a zoo link for $host." \
+        "Run pidp10-2-zoo.sh to set up a host again."
 }
 
 do_status() {
-    local sys host data
+    local sys host myaddr
     require_tools ssh python3 tee
+    LOG_ON=0
+    step_begin 1 2 "This PiDP-10"
     if [ ! -f "$STATE" ]; then
-        say "no zoo state yet ($STATE): nothing is configured; run pidp10-2-zoo.sh"
+        step_item "No zoo state yet: nothing is configured"
+        finish_screen "${DIM}Run pidp10-2-zoo.sh to set up a host.${RESET}"
         return 0
     fi
-    say "zoo (ssh): $(jget "$STATE" ssh.target)  $(jget "$STATE" ssh.path)"
+    step_item "Zoo server: $(jget "$STATE" ssh.target)  $(jget "$STATE" ssh.path)"
     for sys in $(list_systems); do
         host=$(jget "$STATE" "systems.$sys.host")
         [ -n "$host" ] || continue
-        say ""
-        say "$sys: $host ($(jget "$STATE" "systems.$sys.octal")) on the zoo's profile $(jget "$STATE" "systems.$sys.profile")"
-        say "  this Pi's address: $(jget "$STATE" "systems.$sys.my_address") (zoo sends from $(jget "$STATE" "systems.$sys.imp_address"))"
-        say "  IMP $(jget "$STATE" "systems.$sys.imp") hi$(jget "$STATE" "systems.$sys.hi"): host port $(jget "$STATE" "systems.$sys.host_port"), IMP port $(jget "$STATE" "systems.$sys.imp_port")"
-        say "  line: $(jget "$STATE" "systems.$sys.line")   set up $(jget "$STATE" "systems.$sys.when")"
-        say "  zoo-imp.do: $( [ -f "$P/systems/$sys/zoo-imp.do" ] && echo present || echo MISSING )"
-        say "  images: $(jget "$STATE" "images.$sys.release") $(jget "$STATE" "images.$sys.sha256")"
+        myaddr=$(jget "$STATE" "systems.$sys.my_address")
+        step_item "$sys ($host, $(jget "$STATE" "systems.$sys.octal")): $myaddr"
+        emit "$sys: $host ($(jget "$STATE" "systems.$sys.octal")) on zoo profile $(jget "$STATE" "systems.$sys.profile")"
+        emit "  this Pi's address: $myaddr (zoo sends from $(jget "$STATE" "systems.$sys.imp_address"))"
+        emit "  IMP $(jget "$STATE" "systems.$sys.imp") hi$(jget "$STATE" "systems.$sys.hi"): host port $(jget "$STATE" "systems.$sys.host_port"), IMP port $(jget "$STATE" "systems.$sys.imp_port")"
+        emit "  line: $(jget "$STATE" "systems.$sys.line")   set up $(jget "$STATE" "systems.$sys.when")"
+        emit "  zoo-imp.do: $( [ -f "$P/systems/$sys/zoo-imp.do" ] && echo present || echo MISSING )"
+        emit "  images: $(jget "$STATE" "images.$sys.release") $(jget "$STATE" "images.$sys.sha256")"
     done
-    say ""
-    step "At the zoo"
+    step_begin 2 2 "At the zoo"
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     connect_zoo auto
     zoo_build_check warn || true
     get_zoo
-    say "profile: $profile"
+    step_item "Zoo profile: $profile"
     for sys in $(list_systems); do
         host=$(jget "$STATE" "systems.$sys.host")
         [ -n "$host" ] || continue
-        say "$host: zoo state $(status_state "$host") - $(status_evidence "$host")"
+        step_item "$host: $(status_state "$host") — $(status_evidence "$host")"
     done
+    return 0
 }
 
 do_check() {
-    local sys host myaddr line file l2 i ext la il si stt ev fail=0 first=1
+    local sys host myaddr line file l2 i ext la il stt ev fail=0 first=1
     require_tools ssh python3 tee
     [ -f "$STATE" ] || die "no $STATE: nothing configured (run pidp10-2-zoo.sh first)"
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
-    step "Checking the zoo link"
+    LOG_ON=0
+    step_begin 1 1 "Checking the zoo link"
     connect_zoo auto
     zoo_build_check warn || true
     get_zoo
-    say "zoo: $target $zpath; profile: $profile"
+    step_item "Zoo: $target ($zpath), profile $profile"
     for sys in $(list_systems); do
         host=$(jget "$STATE" "systems.$sys.host")
         [ -n "$host" ] || continue
@@ -950,19 +1312,124 @@ do_check() {
         stt=$(status_state "$host"); [ -n "$stt" ] || stt='?'
         ev=$(status_evidence "$host")
         if [ "$ok" = 1 ]; then
-            say "OK   $sys ($host): external at $myaddr; zoo state $stt${ev:+ - $ev}"
+            step_item "OK   $sys ($host): external at $myaddr; state $stt"
         else
-            say "FAIL $sys ($host):${msgs}; zoo state $stt"
+            step_item "FAIL $sys ($host):$msgs; state $stt" bad
             fail=1
         fi
+        [ -n "$ev" ] && emit "$sys ($host): $ev"
     done
-    [ "$first" = 1 ] && say "nothing is configured in $STATE"
+    [ "$first" = 1 ] && step_note "${YELLOW}Nothing is configured in $STATE${RESET}"
     if ! priv_missing; then
-        say ""
-        say "NOTE: simulator privileges missing: $PRIV_MISSING (the front panel needs setuid"
-        say "      and cap_sys_nice; run pidp10-2-zoo.sh or install/install.sh to restore them)"
+        step_note "${YELLOW}Simulator privileges missing: $PRIV_MISSING${RESET}"
+        emit "run pidp10-2-zoo.sh or install/install.sh to restore setuid + cap_sys_nice"
+    fi
+    if [ "$fail" = 1 ]; then
+        finish_screen "${RED}Problems found above.${RESET}" \
+            "Check the zoo and this PiDP-10, then run --check again." \
+            "To set the link up again: pidp10-2-zoo.sh <host>"
+    else
+        finish_screen "${GREEN}The zoo link is fine.${RESET}"
     fi
     return $fail
+}
+
+# --- menu and intro (when called without arguments) -------------------------
+intro_screen() {
+    if [ "$PLAIN" = 1 ]; then
+        printf '\n\nPiDP-10 to ARPANET ZOO\n\n' >&3
+        printf 'Makes this PiDP-10 a host of an arpanet-zoo: MIT-AI (ITS),\n' >&3
+        printf 'SU-AI (WAITS), or another zoo host.  The zoo runs on another\n' >&3
+        printf 'machine; this PiDP-10 talks to it over ssh.\n\n' >&3
+        printf 'Please see the arpanet-zoo documentation for the zoo side.\n\n' >&3
+        if [ -t 0 ]; then
+            printf '[ Enter ] to continue\n' >&3
+            read -r _ || exit 0
+        fi
+        printf '\n' >&3
+        return
+    fi
+    ui_clear
+    local w=62 hl pad ind=''
+    hl="$(printf '%*s' "$w" '' )"; hl="${hl// /─}"
+    if [ "$COLS" -ge 70 ]; then
+        pad=$(( (COLS - w - 2) / 2 )); ind="$(printf '%*s' "$pad" '' )"
+    fi
+    boxrow() {
+        local s="$1" pl pr
+        if [ "${2:-l}" = c ]; then
+            pl=$(( (w - ${#s}) / 2 )); pr=$(( w - pl - ${#s} ))
+            printf '%*s%s%*s' "$pl" '' "$s" "$pr" ''
+        else
+            printf '%s%*s' "$s" "$(( w - ${#s} ))" ''
+        fi
+    }
+    printf '\n\n%s┌%s┐\n' "$ind" "$hl" >&3
+    printf '%s│%s│\n' "$ind" "$(boxrow '')" >&3
+    printf '%s│%s│\n' "$ind" "$(boxrow 'PiDP-10  ->  ARPANET ZOO' c)" >&3
+    printf '%s│%s│\n' "$ind" "$(boxrow '')" >&3
+    printf '%s│%s│\n' "$ind" "$(boxrow '  Makes this PiDP-10 a host of an arpanet-zoo:')" >&3
+    printf '%s│%s│\n' "$ind" "$(boxrow '  MIT-AI (ITS), SU-AI (WAITS) or another host.')" >&3
+    printf '%s│%s│\n' "$ind" "$(boxrow '  The zoo runs on another machine.')" >&3
+    printf '%s│%s│\n' "$ind" "$(boxrow '')" >&3
+    printf '%s│%s│\n' "$ind" "$(boxrow '[ Enter ] to continue' c)" >&3
+    printf '%s│%s│\n' "$ind" "$(boxrow '')" >&3
+    printf '%s└%s┘\n' "$ind" "$hl" >&3
+    if [ -t 0 ]; then
+        printf '\n  Press Enter to continue... ' >&3
+        read -r _ || exit 0
+    fi
+    printf '\n' >&3
+}
+
+menu_undo_choice() {
+    local s num ans sys
+    ui_clear
+    printf '\nGive a host back to the zoo\n\n' >&3
+    num=0
+    for s in $(list_systems); do
+        num=$((num + 1))
+        printf '  %d) %s\n' "$num" "$s" >&3
+    done
+    printf '\nNumber or name: ' >&3
+    read -r ans || return 0
+    case "$ans" in
+        '') return 0 ;;
+        *[!0-9]*) sys=$(resolve_sys "$ans") || { printf '  not a known system: %s\n' "$ans" >&3; sleep 1; return 0; } ;;
+        *) [ "$ans" -ge 1 ] && [ "$ans" -le "$num" ] || { printf '  choose 1..%d\n' "$num" >&3; sleep 1; return 0; }
+           sys=$(list_systems | sed -n "${ans}p") ;;
+    esac
+    [ -n "$sys" ] && do_undo "$sys"
+}
+
+menu_main() {
+    local choice
+    intro_screen
+    while :; do
+        ui_clear
+        if [ "$PLAIN" = 1 ]; then
+            printf '\nPiDP-10 -> ARPANET ZOO\n' >&3
+        else
+            printf '\n%sPiDP-10  ->  ARPANET ZOO%s\n' "$BOLD" "$RESET" >&3
+        fi
+        printf '\nWhat would you like to do?\n\n' >&3
+        printf '  1) Connect this PiDP-10 to a zoo host\n' >&3
+        printf '  2) Check the zoo link\n' >&3
+        printf '  3) Show the zoo status\n' >&3
+        printf '  4) Give a host back to the zoo (undo)\n' >&3
+        printf '  5) Exit\n\n' >&3
+        printf 'Choice [1-5]: ' >&3
+        read -r choice || exit 0
+        printf '\n' >&3
+        case "$choice" in
+            1) do_configure "" ;;
+            2) do_check || true ;;
+            3) do_status ;;
+            4) menu_undo_choice ;;
+            5) ui_clear; printf '\n  Exiting — nothing else was changed.\n\n' >&3; exit 0 ;;
+            *) printf '%s  Please enter 1, 2, 3, 4 or 5.%s\n' "$YELLOW" "$RESET" >&3; sleep 1 ;;
+        esac
+    done
 }
 
 # --------------------------------------------------------------------------
@@ -971,6 +1438,8 @@ IMPADDR_OPT=""
 TODAY=$(date +%Y-%m-%d)
 mode=configure
 arg=""
+MENU_MODE=0
+[ $# -eq 0 ] && MENU_MODE=1
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY=1 ;;
@@ -985,10 +1454,9 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-if [ "$mode" != status ] && [ "$mode" != check ]; then
-    exec > >(tee -a "$LOG") 2>&1
-    say ""
-    say "pidp10-2-zoo.sh  $TODAY  (transcript: $LOG)"
+if [ "$MENU_MODE" = 1 ]; then
+    menu_main
+    exit 0
 fi
 
 case "$mode" in
