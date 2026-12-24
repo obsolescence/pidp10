@@ -67,6 +67,8 @@ RULE="${RULE// /-}"
 
 LOG_ON=0
 CLEANED=0
+SUDO_OK=0
+NO_FINISH_WAIT=0
 
 log_line() {  # plain text to systems/zoo.log (without terminal escape codes)
     [ "$LOG_ON" = 1 ] || return 0
@@ -264,7 +266,7 @@ repaint() {
 }
 
 use_plain_question() { # paint a question at the top and read the answer
-    local text="$1" def="${2:-}" prompt ans=''
+    local text="$1" def="${2:-}" prompt ans='' qrow=$NEXT_ITEM
     step_question "${YELLOW}? $text${RESET}"
     if [ -n "$def" ]; then prompt="[$def]"; fi
     if [ "$PLAIN" = 1 ]; then
@@ -277,10 +279,16 @@ use_plain_question() { # paint a question at the top and read the answer
         read -r ans || ans=''
     fi
     REPLY="${ans:-$def}"
+    log_line "  -> $REPLY"
+    if [ "$PLAIN" = 1 ]; then
+        printf '  -> %s\n' "$REPLY" >&3
+    else
+        paint_answered "$qrow" "$text" "$REPLY"
+    fi
 }
 
 ui_confirm() {  # $1 = question, $2 = default y|n. 0 = yes
-    local q="$1" d="${2:-n}" prompt ans
+    local q="$1" d="${2:-n}" prompt ans qrow=$NEXT_ITEM yn
     if [ "$d" = y ]; then prompt='[Y/n]'; else prompt='[y/N]'; fi
     step_question "${YELLOW}? $q${RESET}"
     if [ "$PLAIN" = 1 ]; then
@@ -293,7 +301,17 @@ ui_confirm() {  # $1 = question, $2 = default y|n. 0 = yes
         read -r ans || ans=''
     fi
     ans="${ans:-$d}"
-    case "$ans" in [Yy]*) return 0 ;; *) return 1 ;; esac
+    case "$ans" in
+        [Yy]*) yn=yes ;;
+        *)     yn=no ;;
+    esac
+    log_line "  -> $yn"
+    if [ "$PLAIN" = 1 ]; then
+        printf '  -> %s\n' "$yn" >&3
+    else
+        paint_answered "$qrow" "$q" "$yn"
+    fi
+    [ "$yn" = yes ]
 }
 
 ask() { # ask PROMPT [DEFAULT] -> answer in $REPLY
@@ -316,11 +334,18 @@ finish_screen() {  # $@ = message lines
     local ln
     for ln in "$@"; do printf '  %s\n' "$ln" >&3; done
     printf '\n%s\n' "$RULE" >&3
-    if [ -t 0 ]; then
+    if [ -t 0 ] && [ "${NO_FINISH_WAIT:-0}" != 1 ]; then
         printf '\nPress Enter to continue... ' >&3
         read -r _ || true
     fi
     printf '\n' >&3
+}
+
+paint_answered() {  # row, question, answer: replace a top-zone question
+    local row=$1 q=$2 a=$3
+    [ "$PLAIN" = 1 ] && return 0
+    [ "$row" -ge "$SEP" ] && return 0
+    paint_line "$row" "  ${GREEN}✓${RESET} $q -> $a"
 }
 
 fail_exit() {  # stop with the error visible and the screen restored
@@ -573,6 +598,53 @@ priv_missing() { # finds simulator binaries without setuid or cap_sys_nice
     [ -z "$PRIV_MISSING" ]
 }
 
+admin_access_screen() {
+    if [ "$PLAIN" = 1 ]; then
+        printf '\n== Administrator access ==\n' >&3
+        printf '  Restoring the simulator privileges needs admin rights (sudo).\n' >&3
+        printf '  sudo will ask for your password ONCE.\n\n' >&3
+        if [ -t 0 ]; then
+            printf '  Press Enter, then type your password when sudo asks: ' >&3
+            read -r _ || true
+            printf '\n' >&3
+        fi
+        return 0
+    fi
+    ui_clear
+    printf '\n%s%s%s\n' "$DIM" "$RULE" "$RESET" >&3
+    printf '%sAdministrator access%s\n' "$BOLD" "$RESET" >&3
+    printf '%s%s%s\n\n' "$DIM" "$RULE" "$RESET" >&3
+    printf '  Restoring the simulator privileges needs admin rights (sudo).\n' >&3
+    printf '  sudo will ask for your password ONCE.\n\n' >&3
+    if [ -t 0 ]; then
+        printf '  Press Enter, then type your password when sudo asks.\n\n' >&3
+        read -r _ || true
+    fi
+    printf '\n' >&3
+}
+
+ensure_sudo() {
+    [ "$SUDO_OK" = 1 ] && return 0
+    if [ "$DRY" = 1 ]; then
+        emit "(dry run — sudo would ask for your password once, at this point)"
+        SUDO_OK=1
+        return 0
+    fi
+    if sudo -n true 2>/dev/null; then
+        SUDO_OK=1
+        emit "admin rights already available (sudo wants no password)"
+        return 0
+    fi
+    admin_access_screen
+    if sudo -v; then
+        SUDO_OK=1
+        repaint
+        emit "admin rights ok — password cached for this session"
+    else
+        die "sudo failed — restoring the simulator privileges needs administrator rights"
+    fi
+}
+
 priv_offer() { # warnings and, when asked, restores the setuid/cap bits (sudo)
     if priv_missing; then
         step_item "Simulator privileges: OK"
@@ -588,12 +660,16 @@ priv_offer() { # warnings and, when asked, restores the setuid/cap bits (sudo)
     fi
     if ask_yn "Restore the simulator privileges now (sudo)?" y; then
         local f b real seen=""
+        ensure_sudo
         for f in $PRIV_MISSING; do
             b="$P/bin/$f"; real=$(readlink -f "$b")
             case " $seen " in *" $real "*) continue ;; esac
             seen="$seen $real"
-            sudo chmod +s "$real" || die "sudo chmod +s $real failed"
-            sudo setcap cap_sys_nice+ep "$real" || die "sudo setcap cap_sys_nice+ep $real failed"
+            emit "\$ sudo -n chmod +s $real"
+            sudo -n chmod +s "$real" || die "sudo chmod +s $real failed"
+            emit "\$ sudo -n setcap cap_sys_nice+ep $real"
+            sudo -n setcap cap_sys_nice+ep "$real" || die "sudo setcap cap_sys_nice+ep $real failed"
+            sudo -n -v 2>/dev/null || true
         done
         if priv_missing; then
             step_item "Simulator privileges restored"
@@ -929,7 +1005,7 @@ do_configure() {
     local s h o num ans line hi hp ip impaddr ipfrom cmd
     local others o
 
-    require_tools ssh scp python3 sha256sum tee
+    require_tools ssh scp python3 sha256sum
     if [ "$(id -u)" = 0 ]; then die "run this as the user who owns /opt/pidp10, not as root"; fi
     if [ -z "$(list_systems)" ]; then die "no systems/*/zoo.conf found under $P"; fi
     if [ -n "$want_sys" ]; then
@@ -940,6 +1016,7 @@ do_configure() {
     running=$(ps -eo comm= | grep -Ex 'pidp10|pdp10-ka|pdp10-ki|pdp10-kl' | head -1)
     [ -z "$running" ] || die "the PiDP-10 is running ($running): stop it first (pdpcontrol stop); to look without changing anything use --status or --check"
 
+    [ -n "$W" ] && { rm -rf "$W"; W=""; }
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     LOG_ON=1; STEP_TITLE=""; BUF=()
     emit "pidp10-2-zoo.sh  $TODAY  (transcript: $LOG)"
@@ -1132,11 +1209,12 @@ do_undo() {
     host=$(conf_get "$sys" host); oct=$(conf_get "$sys" octal)
     [ -n "$host" ] || die "systems/$sys/zoo.conf has no host="
 
-    require_tools ssh python3 tee
+    require_tools ssh python3
     local running
     running=$(ps -eo comm= | grep -Ex 'pidp10|pdp10-ka|pdp10-ki|pdp10-kl' | head -1)
     [ -z "$running" ] || die "the PiDP-10 is running ($running): stop it first (pdpcontrol stop); to look without changing anything use --check"
 
+    [ -n "$W" ] && { rm -rf "$W"; W=""; }
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     LOG_ON=1; STEP_TITLE=""; BUF=()
     emit "pidp10-2-zoo.sh --undo $sys  $TODAY  (transcript: $LOG)"
@@ -1240,11 +1318,11 @@ PY
 
 do_status() {
     local sys host myaddr
-    require_tools ssh python3 tee
+    require_tools ssh python3
     LOG_ON=0
     step_begin 1 2 "This PiDP-10"
     if [ ! -f "$STATE" ]; then
-        step_item "No zoo state yet: nothing is configured"
+        step_note "${YELLOW}No zoo state yet: nothing is configured${RESET}"
         finish_screen "${DIM}Run pidp10-2-zoo.sh to set up a host.${RESET}"
         return 0
     fi
@@ -1262,6 +1340,7 @@ do_status() {
         emit "  images: $(jget "$STATE" "images.$sys.release") $(jget "$STATE" "images.$sys.sha256")"
     done
     step_begin 2 2 "At the zoo"
+    [ -n "$W" ] && { rm -rf "$W"; W=""; }
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     connect_zoo auto
     zoo_build_check warn || true
@@ -1277,8 +1356,9 @@ do_status() {
 
 do_check() {
     local sys host myaddr line file l2 i ext la il stt ev fail=0 first=1
-    require_tools ssh python3 tee
+    require_tools ssh python3
     [ -f "$STATE" ] || die "no $STATE: nothing configured (run pidp10-2-zoo.sh first)"
+    [ -n "$W" ] && { rm -rf "$W"; W=""; }
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     LOG_ON=0
     step_begin 1 1 "Checking the zoo link"
@@ -1384,19 +1464,20 @@ intro_screen() {
 
 menu_undo_choice() {
     local s num ans sys
-    ui_clear
-    printf '\nGive a host back to the zoo\n\n' >&3
+    LOG_ON=0
+    step_begin 1 1 "Give a host back to the zoo"
+    step_note "Which host should the zoo have for itself again?"
     num=0
     for s in $(list_systems); do
         num=$((num + 1))
-        printf '  %d) %s\n' "$num" "$s" >&3
+        step_note "$num) $s"
     done
-    printf '\nNumber or name: ' >&3
-    read -r ans || return 0
+    ask "Number or name" ""
+    ans=$REPLY
     case "$ans" in
         '') return 0 ;;
-        *[!0-9]*) sys=$(resolve_sys "$ans") || { printf '  not a known system: %s\n' "$ans" >&3; sleep 1; return 0; } ;;
-        *) [ "$ans" -ge 1 ] && [ "$ans" -le "$num" ] || { printf '  choose 1..%d\n' "$num" >&3; sleep 1; return 0; }
+        *[!0-9]*) sys=$(resolve_sys "$ans") || { step_note "${YELLOW}not a known system: $ans${RESET}"; sleep 1; return 0; } ;;
+        *) [ "$ans" -ge 1 ] && [ "$ans" -le "$num" ] || { step_note "${YELLOW}choose 1..$num${RESET}"; sleep 1; return 0; }
            sys=$(list_systems | sed -n "${ans}p") ;;
     esac
     [ -n "$sys" ] && do_undo "$sys"
@@ -1467,9 +1548,11 @@ case "$mode" in
         do_undo "$arg"
         ;;
     status)
+        NO_FINISH_WAIT=1
         do_status
         ;;
     check)
+        NO_FINISH_WAIT=1
         do_check || exit 1
         ;;
 esac

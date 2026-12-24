@@ -49,6 +49,7 @@ PRIV_BINS=(pidp10 pdp10-ka pdp10-ki pdp10-kl pdp10-ks)
 
 SUDO_OK=0
 CLEANED=0
+NO_FINISH_WAIT=0
 
 case "${DRY_RUN:-0}" in 1|yes|true|on) DRY=1 ;; *) DRY=0 ;; esac
 
@@ -312,7 +313,7 @@ repaint() {  # re-render the current step screen (after a full-screen detour)
 # A yes/no question: the question sits at the top, the answer prompt at the
 # bottom.  0 = yes.  Default is y or n.
 ui_confirm() {
-    local text="$1" d="${2:-n}" prompt ans
+    local text="$1" d="${2:-n}" prompt ans qrow=$NEXT_ITEM
     if [ "$d" = y ]; then prompt='[Y/n]'; else prompt='[y/N]'; fi
     step_question "${YELLOW}? $text${RESET}"
     if [ "$PLAIN" = 1 ]; then
@@ -327,14 +328,14 @@ ui_confirm() {
     fi
     ans="${ans:-$d}"
     case "$ans" in
-        [Yy]*) return 0 ;;
-        *)     return 1 ;;
+        [Yy]*) paint_answered "$qrow" "$text" "yes"; return 0 ;;
+        *)     paint_answered "$qrow" "$text" "no"; return 1 ;;
     esac
 }
 
 # A free-text question; the answer goes to stdout (call it in $(...)).
 ui_input() {
-    local text="$1" def="${2:-}" prompt ans=''
+    local text="$1" def="${2:-}" prompt ans='' qrow=$NEXT_ITEM
     step_question "${YELLOW}? $text${RESET}"
     if [ -n "$def" ]; then prompt="[$def]"; fi
     if [ "$PLAIN" = 1 ]; then
@@ -347,7 +348,9 @@ ui_input() {
         read -r ans || ans=''
         printf '\n' >&3
     fi
-    printf '%s' "${ans:-$def}"
+    ans="${ans:-$def}"
+    paint_answered "$qrow" "$text" "$ans"
+    printf '%s' "$ans"
 }
 
 finish_screen() {  # $@ = message lines
@@ -363,11 +366,18 @@ finish_screen() {  # $@ = message lines
     local ln
     for ln in "$@"; do printf '  %s\n' "$ln" >&3; done
     printf '\n%s\n' "$RULE" >&3
-    if [ -t 0 ]; then
+    if [ -t 0 ] && [ "${NO_FINISH_WAIT:-0}" != 1 ]; then
         printf '\nPress Enter to continue... ' >&3
         read -r _ || true
     fi
     printf '\n' >&3
+}
+
+paint_answered() {  # row, question, answer: replace a top-zone question
+    local row=$1 q=$2 a=$3
+    [ "$PLAIN" = 1 ] && return 0
+    [ "$row" -ge "$SEP" ] && return 0
+    paint_line "$row" "  ${GREEN}✓${RESET} $q -> $a"
 }
 
 # --- action layer ------------------------------------------------------------
@@ -628,14 +638,16 @@ install_links() {
 
 # --- packages ----------------------------------------------------------------
 install_pkgs() { # $1 = human label, $2 = package list
-    local label="$1" pkgs="$2" miss
+    local label="$1" pkgs="$2" miss n
     miss="$(pkg_missing $pkgs)"
     if [ -z "$miss" ]; then
         step_item "$label already installed"
         return 0
     fi
     emit "${DIM}missing: $miss${RESET}"
-    if ! ui_confirm "Install the missing $label now ($miss)?" y; then
+    set -- $miss; n=$#
+    if [ "$n" = 1 ]; then local np="1 package"; else local np="$n packages"; fi
+    if ! ui_confirm "Install the missing $label now ($np)?" y; then
         step_note "${YELLOW}Skipped — the PiDP-10 needs these to run.${RESET}"
         return 0
     fi
@@ -647,8 +659,9 @@ install_pkgs() { # $1 = human label, $2 = package list
 }
 
 # --- disk images -------------------------------------------------------------
-# Each OS downloads one archive into its own directory (or into $PIDP_DIR for
-# WAITS). The archive stays there, so its presence marks a finished download.
+# Each OS is one archive that unpacks to a known set of disk files.  "Installed"
+# means those files are there (not merely the archive), so an interrupted or
+# failed unpack is retried.  A fresh download is offered when all are present.
 img_archive() { # $1 = its|tops10-603|tops20|waits
     case "$1" in
         its)        printf '%s' "$PIDP_DIR/systems/its/its-system.zip" ;;
@@ -673,58 +686,95 @@ img_label() {
         waits)      printf '%s' "WAITS" ;;
     esac
 }
+img_files() { # the disk files that prove this image is unpacked (relative to $PIDP_DIR)
+    case "$1" in
+        its)        printf '%s\n' systems/its/rp03.0 systems/its/rp03.1 systems/its/rp03.2 systems/its/rp03.3 systems/its/dskdmp.rim ;;
+        tops10-603) printf '%s\n' systems/tops10-603/ka_dskb0.rp3 systems/tops10-603/ka_dskb1.rp3 systems/tops10-603/ka_dskb2.rp3 systems/tops10-603/ka_dskb3.rp3 ;;
+        tops20)     printf '%s\n' systems/tops20/RH20.RP07.1 systems/tops20/boot.sav ;;
+        waits)      printf '%s\n' systems/waits/SYS000.ckd systems/waits/SYS001.ckd systems/waits/SYS002.ckd systems/waits/SYSTEM.DMP.K17 ;;
+    esac
+}
+img_installed() { # 0 when all the disk files of image $1 are present
+    local k=$1 f
+    while IFS= read -r f; do
+        [ -s "$PIDP_DIR/$f" ] || return 1
+    done < <(img_files "$k")
+    return 0
+}
 get_image() { # $1 = key
-    local k="$1" arc url dir
-    arc="$(img_archive "$k")"; url="$(img_url "$k")"
+    local k="$1" arc url dir label
+    arc="$(img_archive "$k")"; url="$(img_url "$k")"; label="$(img_label "$k")"
     dir="$(dirname "$arc")"
     if [ "$DRY" = 1 ]; then
-        act "wget -O '$arc' '$url'" "Saving to: '$arc'" "100% ... done."
+        act "wget -q -O '$arc' '$url'" "(dry run: downloading $label)"
         case "$k" in
-            waits) act "tar -xzf '$arc' -C '$PIDP_DIR/'" "extracting WAITS disk images" ;;
-            *)     act "unzip -o -d '$dir' '$arc'" "Archive:  $arc" "  inflating: ..." ;;
+            waits) act "tar -xzf '$arc' -C '$PIDP_DIR/'" "(dry run: extracting WAITS)" ;;
+            *)     act "unzip -o -d '$dir' '$arc'" "(dry run: unpacking $label)" ;;
         esac
-        step_item "$(img_label "$k") disk images"
+        step_item "$label disk images"
         return 0
     fi
     mkdir -p "$dir" 2>/dev/null || fail_exit "cannot create the directory $dir"
-    say_cmd "wget -O '$arc' '$url'"
-    if ! stream "wget -q --show-progress -O '$arc.part' '$url'"; then
+    if [ "${FORCE_DOWNLOAD:-0}" != 1 ] && [ -s "$arc" ]; then
+        emit "using the archive already here: $arc"
+    else
         rm -f "$arc.part"
-        fail_exit "download of $(img_label "$k") failed — check the network and run the installer again"
+        step_note "Downloading $label disk images (this can take a few minutes)..."
+        say_cmd "wget -q -O '$arc' '$url'"
+        if ! stream "wget -q --tries=3 --timeout=30 -O '$arc.part' '$url'"; then
+            rm -f "$arc.part"
+            fail_exit "download of $label failed — check the network and run the installer again"
+        fi
+        mv -f "$arc.part" "$arc" || fail_exit "could not store $arc"
     fi
-    mv -f "$arc.part" "$arc" || fail_exit "could not store $arc"
+    emit "unpacking $label..."
     if [ "$k" = waits ]; then
         if ! stream "tar -xzf '$arc' -C '$PIDP_DIR/'"; then
-            fail_exit "could not unpack the WAITS disk images"
+            rm -f "$arc"
+            fail_exit "could not unpack the WAITS disk images (removed the archive; run the installer again)"
         fi
     else
         if ! stream "unzip -o -d '$dir' '$arc'"; then
-            fail_exit "could not unpack the $(img_label "$k") disk images"
+            rm -f "$arc"
+            fail_exit "could not unpack the $label disk images (removed the archive; run the installer again)"
         fi
     fi
-    step_item "$(img_label "$k") disk images"
+    if ! img_installed "$k"; then
+        rm -f "$arc"
+        fail_exit "$label unpacked but its disk files are missing (removed the archive; run the installer again)"
+    fi
+    step_item "$label disk images"
 }
 
 install_images() {
-    local k arc missing=""
-    for k in its tops10-603 tops20 waits; do
-        arc="$(img_archive "$k")"
-        [ -s "$arc" ] || missing="$missing $k"
+    local k missing="" labels="" all="its tops10-603 tops20 waits"
+    for k in $all; do
+        if ! img_installed "$k"; then
+            missing="$missing $k"
+            labels="${labels:+$labels, }$(img_label "$k")"
+        fi
     done
     missing="${missing# }"
     if [ -z "$missing" ]; then
         step_item "Disk images already present (ITS, TOPS-10, TOPS-20, WAITS)"
-        return 0
+        if ui_confirm "Download fresh copies of the disk images (about 430 MB)?" n; then
+            missing="$all"; FORCE_DOWNLOAD=1
+        else
+            return 0
+        fi
+    else
+        step_note "${DIM}Disk images are the operating systems you can boot; big downloads.${RESET}"
+        emit "missing disk images: $labels"
+        if ! ui_confirm "Download and install the missing disk images now?" y; then
+            step_note "${YELLOW}Disk image downloads skipped.${RESET}"
+            return 0
+        fi
     fi
-    step_note "${DIM}Disk images are the operating systems you can boot; big downloads.${RESET}"
-    if ! ui_confirm "Download and install the missing disk images now?" y; then
-        step_note "${YELLOW}Disk image downloads skipped.${RESET}"
-        return 0
-    fi
+    FORCE_DOWNLOAD=${FORCE_DOWNLOAD:-0}
     for k in $missing; do
         get_image "$k"
     done
-    step_note "${DIM}Disk images already on the Pi were left alone.${RESET}"
+    FORCE_DOWNLOAD=0
 }
 
 # --- optional ITS source -----------------------------------------------------
@@ -769,19 +819,8 @@ install_build_deps() {
 autostart_have() { # $1 = file; does it already start autostart.sh?
     [ -f "$1" ] && grep -qx "$PIDP_DIR/bin/autostart.sh" "$1"
 }
-install_autostart() {
-    local f main=''
-    for f in "$HOME/.profile" "$HOME/.bash_profile"; do
-        autostart_have "$f" && { step_item "Autostart already set up in $f"; return 0; }
-    done
-    if ! ui_confirm "Start the PiDP-10 automatically when you log in?" y; then
-        step_item "Autostart skipped"
-        return 0
-    fi
-
-    # Remove the old way of autostarting (pdpcontrol start in a shell profile
-    # or in the Wayland autostart files). The xrandr trick in autostart.sh
-    # handles Xwayland on the Pi's Wayland desktop.
+remove_old_autostart() { # the old ways: pdpcontrol start in a profile or Wayland autostart
+    local f
     if [ -f "$HOME/.profile" ] && grep -qx "pdpcontrol start" "$HOME/.profile"; then
         emit "removing old autostart from .profile"
         [ "$DRY" = 1 ] || sed -i '/pdpcontrol start/d' "$HOME/.profile"
@@ -796,6 +835,21 @@ install_autostart() {
             [ "$DRY" = 1 ] || sed -i '/pdpcontrol start/d' "$f"
         fi
     done
+}
+install_autostart() {
+    local f main=''
+    for f in "$HOME/.profile" "$HOME/.bash_profile"; do
+        if autostart_have "$f"; then
+            remove_old_autostart
+            step_item "Autostart already set up in $f"
+            return 0
+        fi
+    done
+    if ! ui_confirm "Start the PiDP-10 automatically when you log in?" y; then
+        step_item "Autostart skipped"
+        return 0
+    fi
+    remove_old_autostart
 
     if [ -f "$HOME/.profile" ]; then main="$HOME/.profile"
     elif [ -f "$HOME/.bash_profile" ]; then main="$HOME/.bash_profile"; fi
@@ -911,8 +965,8 @@ walk_install() {
     fi
     free="$(df -Pk "$PIDP_DIR" | awk 'NR==2 {print int($4/1024)}')"
     step_item "Free space on $PIDP_DIR: ${free:-?} MB"
-    if [ "${free:-0}" -lt 1024 ]; then
-        step_note "${YELLOW}Under 1 GB free — disk images need more; downloads may fail.${RESET}"
+    if [ "${free:-0}" -lt 3072 ]; then
+        step_note "${YELLOW}Under 3 GB free — the disk images need more room; downloads may fail.${RESET}"
     fi
     step_hint
 
@@ -1019,6 +1073,7 @@ walk_privileges() {
 # --- mode: check -------------------------------------------------------------
 walk_check() {
     local miss ok=1 name link want
+    NO_FINISH_WAIT=1
     step_begin 1 1 "Checking the installation (nothing is changed)"
     if [ ! -d "$PIDP_DIR" ]; then
         step_item "No PiDP-10 directory at $PIDP_DIR" bad
@@ -1046,11 +1101,24 @@ walk_check() {
             step_item "Command not linked: $name" bad; ok=0
         fi
     done
+    if have raspi-config; then
+        if [ "$(raspi-config nonint get_i2c 2>/dev/null)" = 0 ] && \
+           [ "$(raspi-config nonint get_vnc 2>/dev/null)" = 0 ]; then
+            step_item "I2C and VNC: enabled"
+        else
+            step_note "${YELLOW}I2C and/or VNC: not enabled${RESET}"
+        fi
+    fi
+    if autostart_have "$HOME/.profile" || autostart_have "$HOME/.bash_profile"; then
+        step_item "Autostart: set up"
+    else
+        step_note "${YELLOW}Autostart: not set up${RESET}"
+    fi
     [ -s "$PIDP_DIR/manual.docx" ] && step_item "Manual: present" \
         || step_note "${YELLOW}Manual: not downloaded${RESET}"
     for name in its tops10-603 tops20 waits; do
-        if [ -s "$(img_archive "$name")" ]; then step_item "Disk images $(img_label "$name"): present"
-        else step_note "${YELLOW}Disk images $(img_label "$name"): not downloaded${RESET}"; fi
+        if img_installed "$name"; then step_item "Disk images $(img_label "$name"): present"
+        else step_note "${YELLOW}Disk images $(img_label "$name"): not downloaded${RESET}"; ok=0; fi
     done
     [ -d "$PIDP_DIR/src/its/.git" ] && step_note "${DIM}ITS source: present (optional)${RESET}"
     if [ "$ok" = 1 ]; then
