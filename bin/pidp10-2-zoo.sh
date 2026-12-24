@@ -245,14 +245,15 @@ get_zoo() {
     [ -n "$profile" ] || profile='?'
 }
 
-detect_myaddr() {
-    local zh="${target#*@}" r s
-    r=$(ip -4 route get "$zh" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
+detect_myaddr() {   # sets route_src, ssh_client, MYADDR_DETECTED
+    local zh="${target#*@}" r s ipbin
+    ipbin=$(command -v ip 2>/dev/null || echo /usr/sbin/ip)
+    r=$("$ipbin" -4 route get "$zh" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
     s=$(zssh 'echo $SSH_CLIENT' 2>/dev/null | awk '{print $1}')
     route_src=$r; ssh_client=$s
-    if [ -n "$r" ] && [ "$r" != 127.0.0.1 ]; then printf '%s' "$r"
-    elif [ -n "$s" ] && [ "$s" != 127.0.0.1 ]; then printf '%s' "$s"
-    else hostname -I 2>/dev/null | awk '{print $1}'
+    if [ -n "$r" ] && [ "$r" != 127.0.0.1 ]; then MYADDR_DETECTED=$r
+    elif [ -n "$s" ] && [ "$s" != 127.0.0.1 ]; then MYADDR_DETECTED=$s
+    else MYADDR_DETECTED=$(hostname -I 2>/dev/null | awk '{print $1}')
     fi
 }
 
@@ -331,7 +332,7 @@ sync_images() { # sync_images SYS HOST LIST-INDEX
             return 0
         fi
     else
-        say "disk images: missing on this Pi:$missing"
+        say "disk images: missing on this Pi: $missing"
         if [ "$installed" != true ] || [ -z "$zsha" ]; then
             die "the zoo has no installed disk image for $host to copy: on the zoo, install it first (arpa images ... or start $host once there); nothing copied"
         fi
@@ -502,7 +503,7 @@ do_configure() {
     get_zoo
     say "the zoo's current profile: $profile"
 
-    MYADDR=$(detect_myaddr)
+    detect_myaddr
     say "this Pi reaches the zoo from ${route_src:-?}; ssh shows this Pi as ${ssh_client:-?}"
     MYADDR=$(ask "IPv4 address of this PiDP-10 that the zoo should send IMP traffic to" "$MYADDR")
     is_ipv4 "$MYADDR" || die "'$MYADDR' is not an IPv4 address"
