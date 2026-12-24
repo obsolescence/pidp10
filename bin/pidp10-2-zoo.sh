@@ -1046,7 +1046,7 @@ do_configure() {
     else
         emit "this Pi's address is ${MYADDR_DETECTED:-?} (from hostname -I)"
     fi
-    ask "IPv4 address of this PiDP-10 that the zoo should send IMP traffic to" "${MYADDR_DETECTED:-}"
+    ask "IPv4 address the zoo should send IMP traffic to" "${MYADDR_DETECTED:-}"
     MYADDR=$REPLY
     is_ipv4 "$MYADDR" || die "'$MYADDR' is not an IPv4 address"
     step_item "This PiDP-10's address: $MYADDR"
@@ -1127,9 +1127,9 @@ PY
     # 3 -------------------------------------------------------------- plan
     imp=$(jget "$W/list.json" "hosts.$idx.address.imp")
     step_begin 3 5 "Plan"
-    step_note "  - Copy $host's disk images from the zoo to this Pi"
-    step_note "  - Tell the zoo to send $host's traffic to this PiDP-10 ($MYADDR)"
-    step_note "  - Restart IMP ${imp:-?} there: its other hosts return in about two minutes"
+    step_note "- Copy $host's disk images from the zoo to this Pi"
+    step_note "- Tell the zoo to send $host's traffic to this PiDP-10 ($MYADDR)"
+    step_note "- Restart IMP ${imp:-?} there: its other hosts return in about two minutes"
     step_note "Type y to go ahead."
     if [ "$DRY" = 0 ]; then
         if ! ask_yn "Go ahead?" y; then
@@ -1246,9 +1246,9 @@ do_undo() {
         if [ -n "$myaddr" ] && [ "$la" != "$myaddr" ]; then
             die "$host is external at $la, not at this Pi ($myaddr): not removing that"
         fi
-        step_note "  - Give $host back to the zoo: arpa external $host --remove"
-        step_note "  - Restart only $host's IMP on the zoo"
-        step_note "  - Remove this PiDP-10's zoo link (systems/$sys/zoo-imp.do)"
+        step_note "- Give $host back to the zoo: arpa external $host --remove"
+        step_note "- Restart only $host's IMP on the zoo"
+        step_note "- Remove this PiDP-10's zoo link (systems/$sys/zoo-imp.do)"
         if [ "$DRY" = 1 ]; then
             emit "[dry-run] would remove $host's external entry and systems/$sys/zoo-imp.do"
             finish_screen "${YELLOW}[dry-run] nothing was changed.${RESET}"
