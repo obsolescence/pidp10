@@ -115,35 +115,41 @@ a second copy of the code kept beside the normal one in the same repository:
 `src/arpanet`).  Until the link is merged into `master`, use `zoo`.  You do not
 need to know git for either track below - type the lines that fit your case.
 
-A fresh PiDP-10 (new SD card, or no /opt/pidp10 yet):
+A fresh PiDP-10 (new SD card, or no /opt/pidp10 yet): clone with `--depth 1`
+(only the current files, no years of history), then switch to the zoo branch:
 
     cd /opt
-    sudo git clone --depth 1 -b zoo https://github.com/obsolescence/pidp10.git pidp10
+    sudo git clone --depth 1 https://github.com/obsolescence/pidp10.git pidp10
+    sudo chown -R $USER:$USER /opt/pidp10
+    cd /opt/pidp10
+    git fetch --depth 1 origin zoo
+    git switch -c zoo FETCH_HEAD
     /opt/pidp10/install/install.sh
-
-`--depth 1` takes only the current files instead of the whole history: a much
-smaller download.
 
 A PiDP-10 you already have, maybe installed years ago:
 
     cd /opt/pidp10
-    git fetch origin zoo
-    git checkout -f -B zoo origin/zoo
+    git fetch --depth 1 origin zoo
+    git switch --discard-changes -C zoo FETCH_HEAD
     ./install/install.sh
 
-The `-f` throws away local changes inside /opt/pidp10 and just puts the zoo
-branch there ("override and just do it"); that is normally exactly what you
-want, and nothing outside /opt/pidp10 is touched.  If git refuses because of
-untracked files ("untracked working tree files would be overwritten by
-checkout"), delete the files it names and run the last two commands again.  If
-it says permission denied, put sudo in front of the git commands.
+The `--discard-changes` throws away local changes inside /opt/pidp10 and just
+puts the zoo branch there ("override and just do it"); that is normally exactly
+what you want, and nothing outside /opt/pidp10 is touched.  If git refuses
+because of untracked files ("untracked working tree files would be overwritten
+by checkout"), delete the files it names and run the last two commands again.
+If it says permission denied, put sudo in front of the git commands.
 
 If git still gives trouble, the simple fallback is to throw /opt/pidp10 away
 and do the fresh install:
 
     sudo rm -rf /opt/pidp10
     cd /opt
-    sudo git clone --depth 1 -b zoo https://github.com/obsolescence/pidp10.git pidp10
+    sudo git clone --depth 1 https://github.com/obsolescence/pidp10.git pidp10
+    sudo chown -R $USER:$USER /opt/pidp10
+    cd /opt/pidp10
+    git fetch --depth 1 origin zoo
+    git switch -c zoo FETCH_HEAD
     /opt/pidp10/install/install.sh
 
 That costs you the disk images and anything else you put in /opt/pidp10
@@ -153,12 +159,12 @@ to set the link up (it copies the disk images from the zoo).
 Later updates, while on the zoo branch:
 
     cd /opt/pidp10
-    git pull
+    git fetch --depth 1 origin zoo
+    git switch --discard-changes -C zoo FETCH_HEAD
     ./install/install.sh
 
-(Still on `zoo`; `git pull` gets the newest zoo branch, and install/install.sh
-is needed again because git does not keep the setuid bits of the updated
-simulator binaries.)
+(Still on `zoo`; install/install.sh is needed again because git does not keep
+the setuid bits of the updated simulator binaries.)
 
 ### Requirements
 
