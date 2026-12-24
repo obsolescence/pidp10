@@ -106,7 +106,7 @@ machine at the zoo's IMP, running ITS or WAITS in its own simulator.  You need
 a zoo already installed and configured on another machine (a server on your
 network, reachable over ssh), and a zoo version with `arpa external`.
 
-What you need, in plain terms:
+Requirements:
 
 - the zoo and this PiDP-10 must be able to send UDP to each other: the host port
   (`21xxx`) and the IMP port (`20xxx`) of the link.  On the same local network that is
