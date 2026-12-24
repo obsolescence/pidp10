@@ -24,6 +24,12 @@ if [ -z "$line" ]; then
     exit 0
 fi
 echo "zoo link: $line"
+if [ "$(zoo_get its_boot)" = yes ]; then
+    echo
+    echo "Bring up ITS at the DSKDMP prompt on the PDP-10 console:"
+    echo "    its <CR>   IMPUS=$octal <CR>   ESC G"
+    echo "(console: pdp con, pdp telcon, pdp view, or telnet <this-pi> 1025)"
+fi
 
 S="$(cd "$d/.." && pwd)/zoo-state.json"
 if [ -f "$S" ]; then
@@ -53,5 +59,23 @@ PY
         fi
     fi
 fi
+
+# a git update replaces the simulator binaries and does not carry their bits
+b="$(cd "$(dirname "$0")" && pwd)/pdp10-ka"
+if [ -e "$b" ]; then
+    real=$(readlink -f "$b" 2>/dev/null || echo "$b")
+    mode=$(stat -c %a "$real" 2>/dev/null || echo 755)
+    case "$mode" in *[!0-7]*) mode=755 ;; esac
+    miss=0
+    [ $((8#$mode & 4000)) -ne 0 ] || miss=1
+    if [ "$miss" = 0 ] && command -v getcap >/dev/null 2>&1; then
+        getcap "$real" 2>/dev/null | grep -q cap_sys_nice || miss=1
+    fi
+    if [ "$miss" = 1 ]; then
+        echo "WARNING: $real has no setuid/cap_sys_nice: the front panel may stay dark."
+        echo "         run install/install.sh (or: pidp10-2-zoo.sh) to restore them."
+    fi
+fi
+
 echo "======================================================================"
 exit 0

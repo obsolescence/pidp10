@@ -30,8 +30,18 @@ say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 die() { printf 'pidp10-2-zoo: %s\n' "$*" >&2; exit 1; }
 
+require_tools() { # require_tools CMD...
+    local miss='' c
+    for c in "$@"; do command -v "$c" >/dev/null 2>&1 || miss="$miss $c"; done
+    [ -z "$miss" ] || die "needed command(s) not found:$miss - install them first"
+}
+
 usage() {
-    sed -n '3,16p' "$SELF" | sed 's/^# \{0,1\}//'
+    sed -n '3,18p' "$SELF" | sed 's/^# \{0,1\}//'
+    printf '\nSystems set up here (systems/*/zoo.conf): %s\n' "$(list_systems | tr '\n' ' ' | sed 's/ $//')"
+    printf 'The zoo and this PiDP-10 must reach each other over UDP: the same local network,\n'
+    printf 'or a VPN such as Tailscale.  Over the open internet that needs port forwarding\n'
+    printf 'and is not something this script sets up.\n'
 }
 
 cleanup() {
@@ -202,6 +212,103 @@ zjson() { # zjson OUT SUBCOMMAND... -> arpa SUBCOMMAND on the zoo, JSON in OUT
     fi
 }
 
+zoo_stale_sources() { # names of zoo sources whose build is older than their recipe
+    local code b64
+    code='import sys, os
+sys.path.insert(0, "lib")
+import arpazoo as Z
+try:
+    net = Z.Net()
+except Exception:
+    sys.exit(0)
+stale = []
+for name, s in net.sources.items():
+    try:
+        cur = Z.recipe_id(s)
+    except Exception:
+        continue
+    p = os.path.join("run/ext", name, ".arpa-recipe")
+    if not os.path.exists(p):
+        continue
+    if open(p).read().strip() != cur:
+        stale.append(name)
+print(",".join(stale))'
+    b64=$(printf '%s' "$code" | base64 -w0)
+    zssh "cd $zpath && printf %s $b64 | base64 -d | python3 -" 2>/dev/null || true
+}
+
+ZOO_STALE=''
+zoo_build_check() { # zoo_build_check [ask|warn] -> 1 when user declines to go on
+    local mode=${1:-warn}
+    ZOO_STALE=$(zoo_stale_sources)
+    [ -n "$ZOO_STALE" ] || return 0
+    say ""
+    say "WARNING: the zoo's compiled simulators are older than its arpanet-zoo sources:"
+    say "  $ZOO_STALE"
+    say "On the zoo, build them:  cd $zpath && ./arpa build"
+    say "and restart its IMPs and hosts to use them (see the arpanet-zoo README)."
+    say "With the old simulators, hosts stay off the net after an IMP restart until"
+    say "someone restarts them by hand (a PiDP-10 host included)."
+    if [ "$mode" = ask ]; then
+        if [ "$DRY" = 1 ]; then
+            say "[dry-run] would ask whether to continue anyway"
+        elif ! ask_yn "Continue anyway with the zoo's old simulators?" n; then
+            say "update the zoo first (cd $zpath && ./arpa build), then run this again"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+PRIV_MISSING=''
+priv_missing() { # finds simulator binaries without setuid or cap_sys_nice
+    local f b real mode caps miss=''
+    for f in pidp10 pdp10-ka pdp10-ki pdp10-kl pdp10-ks; do
+        b="$P/bin/$f"
+        [ -e "$b" ] || continue
+        real=$(readlink -f "$b" 2>/dev/null || echo "$b")
+        mode=$(stat -c %a "$real" 2>/dev/null || echo 755)
+        case "$mode" in *[!0-7]*) mode=755 ;; esac
+        [ $((8#$mode & 4000)) -ne 0 ] || { miss="$miss $f"; continue; }
+        if command -v getcap >/dev/null 2>&1; then
+            caps=$(getcap "$real" 2>/dev/null || true)
+            printf '%s' "$caps" | grep -q cap_sys_nice || miss="$miss $f"
+        fi
+    done
+    PRIV_MISSING=${miss# }
+    [ -z "$PRIV_MISSING" ]
+}
+
+priv_offer() { # warnings and, when asked, restores the setuid/cap bits (sudo)
+    priv_missing && return 0
+    say ""
+    say "The simulator binaries have lost their setuid/cap_sys_nice privileges:"
+    say "  $PRIV_MISSING"
+    say "(a git update replaces the binary files, git does not carry those bits;"
+    say "the front panel needs them)."
+    if [ "$DRY" = 1 ]; then
+        say "[dry-run] would offer to restore them (sudo chmod +s, setcap cap_sys_nice+ep)"
+        return 0
+    fi
+    say "Restoring them needs sudo (setuid root and cap_sys_nice on the real files)."
+    if ask_yn "Restore the simulator privileges now (sudo)?" y; then
+        local f b real
+        for f in $PRIV_MISSING; do
+            b="$P/bin/$f"; real=$(readlink -f "$b")
+            sudo chmod +s "$real" || die "sudo chmod +s $real failed"
+            sudo setcap cap_sys_nice+ep "$real" || die "sudo setcap cap_sys_nice+ep $real failed"
+        done
+        if priv_missing; then
+            say "privileges are set (setuid + cap_sys_nice)"
+        else
+            say "warning: simulator privileges still missing: $PRIV_MISSING"
+            say "run install/install.sh later to restore them"
+        fi
+    else
+        say "not restored: the front panel may stay dark until you run install/install.sh"
+    fi
+}
+
 connect_zoo() { # connect_zoo [auto]
     local mode=${1:-ask} saved_t='' saved_p='' t pth
     if [ -f "$STATE" ]; then
@@ -225,13 +332,13 @@ connect_zoo() { # connect_zoo [auto]
              -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
     say "connecting to $target (ssh asks for its password if it needs one)..."
     if ! zssh true >/dev/null 2>&1; then
-        die "could not log in to $target over ssh; check the login name, host and password"
+        die "could not log in to $target over ssh; check the login name, host and password (try: ssh $target)"
     fi
     if ! zssh "cd $zpath && [ -x ./arpa ]" >/dev/null 2>&1; then
         die "$target: no arpanet-zoo at $zpath (there is no ./arpa there)"
     fi
     if ! zssh "cd $zpath && ./arpa external --help >/dev/null 2>&1"; then
-        die "$target:$zpath: this arpanet-zoo has no 'arpa external' - update the arpanet-zoo on the zoo first"
+        die "$target:$zpath: this arpanet-zoo has no 'arpa external' - it is older than the external-host support. On the zoo: git pull && ./arpa build, restart its nodes; see its README 'A real machine as a host'"
     fi
     say "connected: $target, arpanet-zoo at $zpath"
     [ "$DRY" = 1 ] || state_edit ssh "$target" "$zpath"
@@ -467,18 +574,18 @@ PY
         sleep 3
     fi
     zjson "$W/status.json" status --json
-    python3 - "$W/status.json" "$imp" <<'PY'
+    python3 - "$W/status.json" "$imp" "$targ" <<'PY'
 import json, sys
-st = json.load(open(sys.argv[1])); imp = int(sys.argv[2])
+st = json.load(open(sys.argv[1])); imp = int(sys.argv[2]); tgt = sys.argv[3].upper()
 out = []
 for h in (st.get('hosts') or []):
-    if (h.get('address') or {}).get('imp') == imp:
+    if (h.get('address') or {}).get('imp') == imp and str(h.get('name', '')).upper() != tgt:
         out.append('%s %s' % (h.get('name'), h.get('state')))
 if out:
-    print('IMP %d hosts now: %s' % (imp, ', '.join(out)))
+    print('Other hosts on IMP %d right now: %s' % (imp, ', '.join(out)))
 PY
-    say "the hosts on IMP $imp bring their interface back by themselves after its ready"
-    say "line drops (ITS: about two minutes; zoo patches 0009 and h316-down)"
+    say "Please note: after an IMP restart its hosts go off the net for a moment and come"
+    say "back by themselves - about two minutes for ITS.  No need to restart them."
 }
 
 next_steps() { # next_steps SYS
@@ -493,13 +600,19 @@ next_steps() { # next_steps SYS
     fi
     say "The boot script prints the zoo link (pidp10-zoo-preflight) before it starts"
     say "the machine; the zoo shows $sys up when its IMP sees the host ready."
+    if [ "$(conf_get "$sys" its_boot)" = yes ]; then
+        say ""
+        say "Bring up ITS at the DSKDMP prompt on the console:"
+        say "  its <CR>   IMPUS=$(conf_get "$sys" octal) <CR>   ESC G"
+        say "(console: pdp con, pdp telcon, pdp view, or telnet localhost 1025)"
+    fi
 }
 
 do_configure() {
     local want_sys=${1:-} sys='' host oct zoct idx seg cfg ext la imp myaddr_old
     local s h o num ans
 
-    if ! command -v python3 >/dev/null 2>&1; then die "python3 is needed (to read the zoo's JSON)"; fi
+    require_tools ssh scp python3 sha256sum tee
     if [ "$(id -u)" = 0 ]; then die "run this as the user who owns /opt/pidp10, not as root"; fi
     if [ -z "$(list_systems)" ]; then die "no systems/*/zoo.conf found under $P"; fi
     if [ -n "$want_sys" ]; then
@@ -508,11 +621,14 @@ do_configure() {
 
     local running
     running=$(ps -eo comm= | grep -Ex 'pidp10|pdp10-ka|pdp10-ki|pdp10-kl' | head -1)
-    [ -z "$running" ] || die "the PiDP-10 is running ($running): stop it first (pdpcontrol stop)"
+    [ -z "$running" ] || die "the PiDP-10 is running ($running): stop it first (pdpcontrol stop); to look without changing anything use --status or --check"
+
+    priv_offer
 
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     step "Talking to the arpanet-zoo"
     connect_zoo ask
+    if ! zoo_build_check ask; then return 0; fi
     get_zoo
     say "the zoo's current profile: $profile"
 
@@ -596,6 +712,18 @@ PY
         fi
     fi
 
+    imp=$(jget "$W/list.json" "hosts.$idx.address.imp")
+    step "Plan"
+    say "This will make $host ($(printf '0%s' "$oct")) on the zoo this PiDP-10:"
+    say "  zoo:     if its disk images must be copied, stop $host there first; make $host"
+    say "           external at $MYADDR; restart IMP ${imp:-?} (other IMPs stay up; its hosts"
+    say "           go off the net for about two minutes and come back by themselves)"
+    say "  this Pi: refresh $sys's disk images from the zoo when they differ (old ones are"
+    say "           replaced unless you ask for a backup); write systems/$sys/zoo-imp.do"
+    if [ "$DRY" = 0 ]; then
+        ask_yn "Continue?" y || { say "left everything unchanged"; return 0; }
+    fi
+
     step "Disk images"
     sync_images "$sys" "$host" "$idx"
 
@@ -643,7 +771,7 @@ PY
         say "IMP $imp is running on the zoo: it takes the new address when restarted"
         say "(arpa down imp$imp; arpa up imp$imp).  Only IMP $imp is touched; the other"
         say "IMPs and their hosts stay up."
-        if ask_yn "Restart IMP $imp now (and its ITS hosts after it)?" y; then
+        if ask_yn "Restart IMP $imp now (its hosts reconnect by themselves)?" y; then
             restart_imp "$imp" "$host"
         else
             say "not restarted: do it before booting $sys: on the zoo, arpa down imp$imp; arpa up imp$imp"
@@ -656,18 +784,22 @@ PY
 }
 
 do_undo() {
-    local sys host oct idx ext la myaddr sidx
+    local sys host oct idx ext la myaddr sidx was_ext=0
     sys=$(resolve_sys "${1:-}") || die "usage: pidp10-2-zoo.sh --undo <system> (known: $(list_systems | tr '\n' ' '))"
     host=$(conf_get "$sys" host); oct=$(conf_get "$sys" octal)
     [ -n "$host" ] || die "systems/$sys/zoo.conf has no host="
 
+    require_tools ssh python3 tee
     local running
     running=$(ps -eo comm= | grep -Ex 'pidp10|pdp10-ka|pdp10-ki|pdp10-kl' | head -1)
-    [ -z "$running" ] || die "the PiDP-10 is running ($running): stop it first (pdpcontrol stop)"
+    [ -z "$running" ] || die "the PiDP-10 is running ($running): stop it first (pdpcontrol stop); to look without changing anything use --check"
+
+    priv_offer
 
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     step "Talking to the arpanet-zoo"
     connect_zoo auto
+    if ! zoo_build_check ask; then return 0; fi
     get_zoo
     say "the zoo's current profile: $profile"
     myaddr=$(jget "$STATE" "systems.$sys.my_address")
@@ -689,6 +821,7 @@ do_undo() {
             return 0
         fi
         ask_yn "Continue?" y || { say "left unchanged"; return 0; }
+        was_ext=1
         say "zoo: ./arpa external $host --remove --json"
         if ! zssh "cd $zpath && ./arpa external $host --remove --json" > "$W/ext.json" 2> "$W/ext.err"; then
             sed -n '1,8p' "$W/ext.err" >&2
@@ -704,7 +837,7 @@ print((h.get('address') or {}).get('imp', ''))
 PY
 )
             say "IMP $impno is running: restart it to send to the zoo's own host again"
-            if ask_yn "Restart IMP $impno now (and its ITS hosts after it)?" y; then
+            if ask_yn "Restart IMP $impno now (its hosts reconnect by themselves)?" y; then
                 restart_imp "$impno" "$host"
             else
                 say "not restarted: on the zoo, arpa down imp$impno; arpa up imp$impno"
@@ -715,12 +848,26 @@ PY
     rm -f "$P/systems/$sys/zoo-imp.do"
     say "Pi:  removed systems/$sys/zoo-imp.do"
     state_edit delsystem "$sys"
-    say ""
-    say "On the zoo, 'arpa up $host' runs the zoo's own $host again."
+    if [ "$was_ext" = 1 ]; then
+        say ""
+        if ask_yn "Start the zoo's own $host again now (arpa up $host)?" y; then
+            say "zoo: ./arpa up $host"
+            if zssh "cd $zpath && ./arpa up $host" > "$W/up.out" 2>&1; then
+                sed -n '1,3p' "$W/up.out" | sed 's/^/  /'
+                say "zoo: $host is starting again as the zoo's own host"
+            else
+                sed -n '1,8p' "$W/up.out" >&2
+                say "could not start $host on the zoo; do it there: cd $zpath && ./arpa up $host"
+            fi
+        else
+            say "not started: on the zoo, run 'cd $zpath && ./arpa up $host' when you want it back"
+        fi
+    fi
 }
 
 do_status() {
     local sys host data
+    require_tools ssh python3 tee
     if [ ! -f "$STATE" ]; then
         say "no zoo state yet ($STATE): nothing is configured; run pidp10-2-zoo.sh"
         return 0
@@ -741,6 +888,7 @@ do_status() {
     step "At the zoo"
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     connect_zoo auto
+    zoo_build_check warn || true
     get_zoo
     say "profile: $profile"
     for sys in $(list_systems); do
@@ -752,10 +900,12 @@ do_status() {
 
 do_check() {
     local sys host myaddr line file l2 i ext la il si stt ev fail=0 first=1
+    require_tools ssh python3 tee
     [ -f "$STATE" ] || die "no $STATE: nothing configured (run pidp10-2-zoo.sh first)"
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     step "Checking the zoo link"
     connect_zoo auto
+    zoo_build_check warn || true
     get_zoo
     say "zoo: $target $zpath; profile: $profile"
     for sys in $(list_systems); do
@@ -791,6 +941,11 @@ do_check() {
         fi
     done
     [ "$first" = 1 ] && say "nothing is configured in $STATE"
+    if ! priv_missing; then
+        say ""
+        say "NOTE: simulator privileges missing:$PRIV_MISSING (the front panel needs setuid"
+        say "      and cap_sys_nice; run pidp10-2-zoo.sh or install/install.sh to restore them)"
+    fi
     return $fail
 }
 

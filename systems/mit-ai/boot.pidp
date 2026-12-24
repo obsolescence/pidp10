@@ -107,16 +107,6 @@ set imx channel=74;unit3;axis3
 set wcnsls enabled joystick
 set dpy ena
 
-; READ IN starts the paper tape (dskdmp.rim); DSKDMP then waits on the
-; console for: its<CR>, IMPUS=206<CR>, then ESC G to boot ITS.
-dep readin 104
-d 1000 201000000777
-d 1001 241000000001
-d 1002 202000001007
-d 1003 700540001007
-d 1004 201100060650
-d 1005 366100001005
-d 1006 324000001001
-d 1007 000000000000
-go 1000
-;b ptr
+; auto-boot the paper tape, like boot.pi: no READ IN needed.  DSKDMP then
+; waits on the console for: its<CR>, IMPUS=206<CR>, then ESC G to boot ITS.
+b ptr

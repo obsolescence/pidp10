@@ -106,6 +106,21 @@ machine at the zoo's IMP, running ITS or WAITS in its own simulator.  You need
 a zoo already installed and configured on another machine (a server on your
 network, reachable over ssh), and a zoo version with `arpa external`.
 
+What you need, in plain terms:
+
+- the zoo and this PiDP-10 must be able to send UDP to each other: the host port
+  (`21xxx`) and the IMP port (`20xxx`) of the link.  On the same local network that is
+  nothing to set up; across networks use a VPN such as Tailscale.  (The script's ssh
+  connection is only for configuring the zoo - the ARPANET link itself is plain UDP.)
+  Over the open internet without a VPN that needs port forwarding, which this script
+  does not set up.
+- a zoo that is up to date and built: `git pull && ./arpa build` on the zoo.  With
+  simulators built before the zoo's latest patches, the zoo's hosts do not come back
+  by themselves after an IMP restart; the script warns when it finds that.
+- after a `git pull` of this PiDP-10 repository: run `install/install.sh` once.  Git
+  does not carry the setuid/cap_sys_nice bits of the simulator binaries, and the front
+  panel needs them; the script offers to restore them when they are missing.
+
 One script does the PiDP-10 end and tells the zoo where this Pi is:
 
     pidp10-2-zoo.sh                 menu: what host should this PiDP-10 be?
@@ -137,11 +152,15 @@ of this Pi the zoo should send IMP traffic to.  Then it:
     given to the zoo.
 
 Boot the system as usual (`pdpcontrol start 3` for MIT-AI via `boot.pi`, or
-front panel 0003 and READ IN for `boot.pidp`).  `arpa status` on the zoo then
-shows the host up when its IMP sees the host ready.  Re-run the script for
-another host (several can be configured at this Pi; boot one at a time), or
-`--undo` to give the host back to the zoo's own simulator.  The transcript is
-kept in `systems/zoo.log`; the state is `systems/zoo-state.json`.
+front panel 0003 and READ IN for `boot.pidp`).  For MIT-AI the machine stops at
+the DSKDMP prompt: bring up ITS on the PDP-10 console with `its<CR>`,
+`IMPUS=206<CR>` and `ESC G` (the console is `pdp con`, `pdp telcon`, `pdp view`
+or `telnet localhost 1025`; the preflight banner prints these lines too).  SU-AI
+(WAITS) starts by itself.  `arpa status` on the zoo then shows the host up when
+its IMP sees the host ready.  Re-run the script for another host (several can be
+configured at this Pi; boot one at a time), or `--undo` to give the host back to
+the zoo's own simulator (it asks whether to start it there again).  The
+transcript is kept in `systems/zoo.log`; the state is `systems/zoo-state.json`.
 
 
 # Credit where credit is due
