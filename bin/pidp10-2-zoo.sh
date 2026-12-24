@@ -170,12 +170,12 @@ step_begin() {  # $1 = current, $2 = total, $3 = title
     STEP_AT=()
     NEXT_ITEM=5
     ui_clear
+    log_line ""
+    log_line "$RULE"
+    log_line "Step $1 of $2 — $3"
+    log_line "$RULE"
+    log_line ""
     if [ "$PLAIN" = 1 ]; then
-        log_line ""
-        log_line "$RULE"
-        log_line "Step $1 of $2 — $3"
-        log_line "$RULE"
-        log_line ""
         printf '\n%s\nStep %s of %s — %s\n%s\n\n' "$RULE" "$1" "$2" "$3" "$RULE" >&3
     else
         paint_header
@@ -796,7 +796,7 @@ sync_images() { # sync_images SYS HOST LIST-INDEX
 
     stage="$dir/.zoo-staging"
     rm -rf "$stage"; mkdir -p "$stage" || die "cannot create $stage"
-    step_note "Copying $(printf '%s' "$imgs") ($(( (total + 1048575) / 1048576 )) MB) from the zoo; progress in the log below"
+    step_note "Copying the disk images from the zoo ($(( (total + 1048575) / 1048576 )) MB); see the log below"
     emit "copying from $media: $imgs"
     for f in $imgs; do
         emit "  scp $media/$f"
