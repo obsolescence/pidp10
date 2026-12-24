@@ -406,6 +406,22 @@ host_info() { # host_info HOSTNAME -> one line for the menu
     else printf 'simulated on the zoo, state %s' "$st"; fi
 }
 
+ensure_zoo_host_stopped() { # ensure_zoo_host_stopped HOST WHY (uses $W, asks, stops it there)
+    local host=$1 why=$2 sidx spid
+    sidx=$(idx_of_host "$W/status.json" "$host")
+    spid=''; [ -n "$sidx" ] && spid=$(jget "$W/status.json" "hosts.$sidx.pid")
+    [ -z "$spid" ] && return 0
+    say "$host is running on the zoo (pid $spid): $why"
+    ask_yn "Stop $host on the zoo now (arpa down $host)?" y || die "stop $host on the zoo first (arpa down $host), then run this again"
+    say "zoo: arpa down $host"
+    zssh "cd $zpath && ./arpa down $host" >/dev/null 2>&1 || die "arpa down $host failed on the zoo"
+    sleep 2
+    zjson "$W/status.json" status --json
+    spid=$(status_pid "$host")
+    [ -z "$spid" ] || die "$host did not stop on the zoo: check 'arpa status' there"
+    say "$host is stopped on the zoo"
+}
+
 sync_images() { # sync_images SYS HOST LIST-INDEX
     local sys=$1 host=$2 idx=$3 dir="$P/systems/$1"
     local imgs f missing='' zsha zrel zfile installed lsha lrel sizes shas s total=0 free_kb
@@ -447,19 +463,7 @@ sync_images() { # sync_images SYS HOST LIST-INDEX
     fi
 
     # the host must be stopped on the zoo while its disk files are copied
-    sidx=$(idx_of_host "$W/status.json" "$host")
-    spid=''; [ -n "$sidx" ] && spid=$(jget "$W/status.json" "hosts.$sidx.pid")
-    if [ -n "$spid" ]; then
-        say "$host is running on the zoo (pid $spid): its disk files are only copied while it is stopped."
-        ask_yn "Stop $host on the zoo now (arpa down $host)?" y || die "stop $host on the zoo first (arpa down $host), then run this again"
-        say "zoo: arpa down $host"
-        zssh "cd $zpath && ./arpa down $host" >/dev/null 2>&1 || die "arpa down $host failed on the zoo"
-        sleep 2
-        zjson "$W/status.json" status --json
-        spid=$(status_pid "$host")
-        [ -n "$spid" ] && die "$host did not stop on the zoo: check 'arpa status' there"
-        say "$host is stopped on the zoo"
-    fi
+    ensure_zoo_host_stopped "$host" "its disk files are only copied while it is stopped."
 
     media=$(jget "$W/list.json" "hosts.$idx.media")
     [ -n "$media" ] || die "the zoo's arpa list --json gives no media directory for $host"
@@ -594,7 +598,7 @@ next_steps() { # next_steps SYS
     say ""
     say "Next, on this PiDP-10: boot $sys as usual -"
     if [ -n "$num" ]; then
-        say "  pdpcontrol start $num     (or front panel $num and READ IN)"
+        say "  pdpcontrol start $num     (or selection $num on the front panel)"
     else
         say "  its selection number on the front panel (see systems/selections)"
     fi
@@ -736,6 +740,8 @@ PY
         say "[dry-run] nothing was changed"
         return 0
     fi
+
+    ensure_zoo_host_stopped "$host" "arpa external wants a host that is stopped there."
 
     step "Making $host an external host of the zoo"
     local cmd="external $host $MYADDR"
@@ -943,7 +949,7 @@ do_check() {
     [ "$first" = 1 ] && say "nothing is configured in $STATE"
     if ! priv_missing; then
         say ""
-        say "NOTE: simulator privileges missing:$PRIV_MISSING (the front panel needs setuid"
+        say "NOTE: simulator privileges missing: $PRIV_MISSING (the front panel needs setuid"
         say "      and cap_sys_nice; run pidp10-2-zoo.sh or install/install.sh to restore them)"
     fi
     return $fail

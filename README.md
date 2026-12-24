@@ -152,7 +152,8 @@ of this Pi the zoo should send IMP traffic to.  Then it:
     given to the zoo.
 
 Boot the system as usual (`pdpcontrol start 3` for MIT-AI via `boot.pi`, or
-front panel 0003 and READ IN for `boot.pidp`).  For MIT-AI the machine stops at
+selection 0003 from the front panel for `boot.pidp` - both read the paper tape
+themselves, no READ IN).  For MIT-AI the machine stops at
 the DSKDMP prompt: bring up ITS on the PDP-10 console with `its<CR>`,
 `IMPUS=206<CR>` and `ESC G` (the console is `pdp con`, `pdp telcon`, `pdp view`
 or `telnet localhost 1025`; the preflight banner prints these lines too).  SU-AI
