@@ -505,7 +505,7 @@ do_configure() {
 
     detect_myaddr
     say "this Pi reaches the zoo from ${route_src:-?}; ssh shows this Pi as ${ssh_client:-?}"
-    MYADDR=$(ask "IPv4 address of this PiDP-10 that the zoo should send IMP traffic to" "$MYADDR")
+    MYADDR=$(ask "IPv4 address of this PiDP-10 that the zoo should send IMP traffic to" "${MYADDR_DETECTED:-}")
     is_ipv4 "$MYADDR" || die "'$MYADDR' is not an IPv4 address"
     if [ -n "${ssh_client:-}" ] && [ "$ssh_client" != 127.0.0.1 ] && [ "$ssh_client" != "$MYADDR" ]; then
         say "note: ssh comes from $ssh_client, the zoo will be told to send to $MYADDR"
