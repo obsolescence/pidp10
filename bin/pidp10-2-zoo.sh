@@ -191,7 +191,7 @@ else:
 PY
 }
 
-zssh() { ssh "${SSHOPTS[@]}" "$target" "$@"; }
+zssh() { ssh -n "${SSHOPTS[@]}" "$target" "$@"; }
 
 zjson() { # zjson OUT SUBCOMMAND... -> arpa SUBCOMMAND on the zoo, JSON in OUT
     local out=$1; shift
