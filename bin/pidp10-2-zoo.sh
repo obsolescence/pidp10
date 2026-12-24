@@ -729,14 +729,13 @@ PY
 
     imp=$(jget "$W/list.json" "hosts.$idx.address.imp")
     step "Plan"
-    say "This will make $host ($(printf '0%s' "$oct")) on the zoo this PiDP-10:"
-    say "  zoo:     if its disk images must be copied, stop $host there first; make $host"
-    say "           external at $MYADDR; restart IMP ${imp:-?} (other IMPs stay up; its hosts"
-    say "           go off the net for about two minutes and come back by themselves)"
-    say "  this Pi: refresh $sys's disk images from the zoo when they differ (old ones are"
-    say "           replaced unless you ask for a backup); write systems/$sys/zoo-imp.do"
+    say "This is what the script will do for $host ($(printf '0%s' "$oct")):"
+    say "  - copy $host's disk images from the zoo to this Pi"
+    say "  - tell the zoo to send $host's traffic to this PiDP-10 ($MYADDR)"
+    say "  - restart IMP ${imp:-?} there: the other hosts on it are back in about two minutes"
+    say "Type y to go ahead."
     if [ "$DRY" = 0 ]; then
-        ask_yn "Continue?" y || { say "left everything unchanged"; return 0; }
+        ask_yn "Go ahead?" y || { say "left everything unchanged"; return 0; }
     fi
 
     step "Disk images"
