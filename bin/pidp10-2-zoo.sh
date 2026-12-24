@@ -268,14 +268,14 @@ repaint() {
 use_plain_question() { # paint a question at the top and read the answer
     local text="$1" def="${2:-}" prompt ans='' qrow=$NEXT_ITEM
     step_question "${YELLOW}? $text${RESET}"
-    if [ -n "$def" ]; then prompt="[$def]"; fi
+    if [ -n "$def" ]; then prompt="[$def]: "; else prompt="answer: "; fi
     if [ "$PLAIN" = 1 ]; then
-        printf '  %s: ' "${prompt:-}" >&3
+        printf '  %s' "$prompt" >&3
         read -r ans || ans=''
         printf '\n' >&3
     else
         at "$ROWS" 1; clr_line
-        printf '%s%s%s ' "$DIM" "${prompt:-}" "$RESET" >&3
+        printf '%s%s%s' "$DIM" "$prompt" "$RESET" >&3
         read -r ans || ans=''
     fi
     REPLY="${ans:-$def}"

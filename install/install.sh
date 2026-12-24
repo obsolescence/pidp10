@@ -328,28 +328,38 @@ ui_confirm() {
     fi
     ans="${ans:-$d}"
     case "$ans" in
-        [Yy]*) paint_answered "$qrow" "$text" "yes"; return 0 ;;
-        *)     paint_answered "$qrow" "$text" "no"; return 1 ;;
+        [Yy]*) ans=yes ;;
+        *)     ans=no ;;
     esac
+    if [ "$PLAIN" = 1 ]; then
+        printf '  -> %s\n' "$ans" >&3
+    else
+        paint_answered "$qrow" "$text" "$ans"
+    fi
+    [ "$ans" = yes ]
 }
 
 # A free-text question; the answer goes to stdout (call it in $(...)).
 ui_input() {
     local text="$1" def="${2:-}" prompt ans='' qrow=$NEXT_ITEM
     step_question "${YELLOW}? $text${RESET}"
-    if [ -n "$def" ]; then prompt="[$def]"; fi
+    if [ -n "$def" ]; then prompt="[$def]: "; else prompt="answer: "; fi
     if [ "$PLAIN" = 1 ]; then
-        printf '  %s: ' "${prompt:-}" >&3
+        printf '  %s' "$prompt" >&3
         read -r ans || ans=''
         printf '\n' >&3
     else
         at "$ROWS" 1; clr_line
-        printf '%s%s%s ' "$DIM" "${prompt:-}" "$RESET" >&3
+        printf '%s%s%s' "$DIM" "$prompt" "$RESET" >&3
         read -r ans || ans=''
         printf '\n' >&3
     fi
     ans="${ans:-$def}"
-    paint_answered "$qrow" "$text" "$ans"
+    if [ "$PLAIN" = 1 ]; then
+        printf '  -> %s\n' "$ans" >&3
+    else
+        paint_answered "$qrow" "$text" "$ans"
+    fi
     printf '%s' "$ans"
 }
 
