@@ -27,9 +27,16 @@ The world inside the PiDP-10 is not just the PDP-10 alone, but the entire MIT AI
     sudo git clone --depth 1 https://github.com/obsolescence/pidp10.git
     /opt/pidp10/install/install.sh
 
-Questions that the install script asks you: self-explanatory, normally all would be answered with Y, except for installing the ITS source code and its dependencies. Do those later to save time.
+The installer has a menu (install/update, re-apply the simulator privileges, check the installation).
+It walks through the steps on a two-zone screen: progress and questions at the top, the commands
+and their output scrolling below.  The questions are self-explanatory: normally all are answered
+with Y, except for installing the ITS source code and its dependencies - do those later to save
+time.  Already finished steps are recognised and skipped, so it is safe to run it again; after a
+git update, `install/install.sh --privileges` restores the simulator privileges.
 
-What the installer does: it keeps itself limited to things in /opt/pidp10; except for creating two symlinks in /usr/bin and if desired, adding a line to ~/.profile to autostart the PDP-10 at log in.
+What the installer does: it keeps itself limited to things in /opt/pidp10; except for creating
+links in /usr/local/bin, setting the simulator privileges and, if desired, adding a line to
+~/.profile to autostart the PDP-10 at log in.
 
 
 ## 2. Explaining the setup
@@ -183,16 +190,18 @@ the setuid bits of the updated simulator binaries.)
 
 One script does the PiDP-10 end and tells the zoo where this Pi is:
 
-    pidp10-2-zoo.sh                 menu: what host should this PiDP-10 be?
-    pidp10-2-zoo.sh mit-ai          MIT-AI (or su-ai for SU-AI)
+    pidp10-2-zoo.sh                 interactive menu: set up, check, show status, undo
+    pidp10-2-zoo.sh mit-ai          MIT-AI (or su-ai for SU-AI), straight away
     pidp10-2-zoo.sh --status        what is set up here and at the zoo
     pidp10-2-zoo.sh --check         does the zoo link still match both sides
     pidp10-2-zoo.sh --undo mit-ai   make that host the zoo's own again
     pidp10-2-zoo.sh --dry-run ...   say what would be done, change nothing
 
-It stops at the terminal to ask: the ssh login and arpanet-zoo directory on the
-zoo server (ssh asks for its password if it needs one), and which IPv4 address
-of this Pi the zoo should send IMP traffic to.  Then it:
+It shows its steps on the same two-zone screen as the installer (progress and
+questions at the top, commands and output below) and stops to ask: the ssh
+login and arpanet-zoo directory on the zoo server (ssh asks for its password if
+it needs one), and which IPv4 address of this Pi the zoo should send IMP
+traffic to.  Then it:
 
   - copies the system's disk images from the zoo's `run/nodes/<host>/media`
     (only while that host is stopped on the zoo; checksummed; the old disks are
