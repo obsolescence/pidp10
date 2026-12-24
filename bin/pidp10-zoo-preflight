@@ -67,7 +67,7 @@ if [ -e "$b" ]; then
     mode=$(stat -c %a "$real" 2>/dev/null || echo 755)
     case "$mode" in *[!0-7]*) mode=755 ;; esac
     miss=0
-    [ $((8#$mode & 4000)) -ne 0 ] || miss=1
+    [ $((8#$mode & 8#4000)) -ne 0 ] || miss=1
     if [ "$miss" = 0 ] && command -v getcap >/dev/null 2>&1; then
         getcap "$real" 2>/dev/null | grep -q cap_sys_nice || miss=1
     fi

@@ -269,7 +269,7 @@ priv_missing() { # finds simulator binaries without setuid or cap_sys_nice
         real=$(readlink -f "$b" 2>/dev/null || echo "$b")
         mode=$(stat -c %a "$real" 2>/dev/null || echo 755)
         case "$mode" in *[!0-7]*) mode=755 ;; esac
-        [ $((8#$mode & 4000)) -ne 0 ] || { miss="$miss $f"; continue; }
+        [ $((8#$mode & 8#4000)) -ne 0 ] || { miss="$miss $f"; continue; }
         if command -v getcap >/dev/null 2>&1; then
             caps=$(getcap "$real" 2>/dev/null || true)
             printf '%s' "$caps" | grep -q cap_sys_nice || miss="$miss $f"
