@@ -353,9 +353,12 @@ get_zoo() {
 }
 
 detect_myaddr() {   # sets route_src, ssh_client, MYADDR_DETECTED
-    local zh="${target#*@}" r s ipbin
+    local zh="${target#*@}" zhip r s ipbin
     ipbin=$(command -v ip 2>/dev/null || echo /usr/sbin/ip)
-    r=$("$ipbin" -4 route get "$zh" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
+    # the target may be a host name (an ssh alias, MagicDNS): ip wants an address
+    zhip=$(getent ahostsv4 "$zh" 2>/dev/null | awk 'NR==1 {print $1}')
+    [ -n "$zhip" ] || zhip=$zh
+    r=$("$ipbin" -4 route get "$zhip" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)
     s=$(zssh 'echo $SSH_CLIENT' 2>/dev/null | awk '{print $1}')
     route_src=$r; ssh_client=$s
     if [ -n "$r" ] && [ "$r" != 127.0.0.1 ]; then MYADDR_DETECTED=$r
@@ -637,7 +640,15 @@ do_configure() {
     say "the zoo's current profile: $profile"
 
     detect_myaddr
-    say "this Pi reaches the zoo from ${route_src:-?}; ssh shows this Pi as ${ssh_client:-?}"
+    if [ -n "${route_src:-}" ] && [ "$route_src" != "${ssh_client:-}" ]; then
+        say "this Pi reaches the zoo from $route_src; ssh shows this Pi as ${ssh_client:-?}"
+    elif [ -n "${route_src:-}" ]; then
+        say "this Pi reaches the zoo from $route_src"
+    elif [ -n "${ssh_client:-}" ]; then
+        say "ssh shows this Pi as $ssh_client"
+    else
+        say "this Pi's address is ${MYADDR_DETECTED:-?} (from hostname -I)"
+    fi
     MYADDR=$(ask "IPv4 address of this PiDP-10 that the zoo should send IMP traffic to" "${MYADDR_DETECTED:-}")
     is_ipv4 "$MYADDR" || die "'$MYADDR' is not an IPv4 address"
     if [ -n "${ssh_client:-}" ] && [ "$ssh_client" != 127.0.0.1 ] && [ "$ssh_client" != "$MYADDR" ]; then
