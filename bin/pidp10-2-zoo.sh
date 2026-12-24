@@ -431,7 +431,14 @@ restart_imp() { # restart_imp IMP TAKE-HOST-NAME
     say "zoo: arpa up imp$imp"
     zssh "cd $zpath && ./arpa up imp$imp" >/dev/null 2>&1 || die "arpa up imp$imp failed on the zoo"
     sleep 5
-    names=$(python3 - "$W/list.json" "$W/status_before.json" "$imp" "$targ" <<'PY'
+    # The ITS hosts on this IMP are left alone: the zoo's IMP drops its ready
+    # line when it goes (h316-down.patch) and ITS cycles its interface by
+    # itself (ka10-simh patch 0009, in src/arpanet too), about two minutes
+    # later; MIT-AI on the PiDP-10 does the same.  Restarting them here is
+    # only for a zoo whose simulators were built before those patches:
+    # PIDP10_ZOO_RESTART_HOSTS=1 pidp10-2-zoo.sh ...
+    if [ "${PIDP10_ZOO_RESTART_HOSTS:-0}" = 1 ]; then
+        names=$(python3 - "$W/list.json" "$W/status_before.json" "$imp" "$targ" <<'PY'
 import json, sys
 lst = json.load(open(sys.argv[1])); st = json.load(open(sys.argv[2]))
 imp = int(sys.argv[3]); tgt = sys.argv[4].upper()
@@ -450,14 +457,15 @@ for h in (lst.get('hosts') or []):
         print(nm)
 PY
 )
-    for nm in $names; do
-        say "restarting $nm (ITS on IMP $imp) after the IMP restart: arpa down $nm; arpa up $nm"
-        zssh "cd $zpath && ./arpa down $nm" >/dev/null 2>&1 || true
-        sleep 2
-        zssh "cd $zpath && ./arpa up $nm" >/dev/null 2>&1 || say "note: arpa up $nm failed on the zoo"
-        sleep 2
-    done
-    sleep 3
+        for nm in $names; do
+            say "restarting $nm (ITS on IMP $imp) after the IMP restart: arpa down $nm; arpa up $nm"
+            zssh "cd $zpath && ./arpa down $nm" >/dev/null 2>&1 || true
+            sleep 2
+            zssh "cd $zpath && ./arpa up $nm" >/dev/null 2>&1 || say "note: arpa up $nm failed on the zoo"
+            sleep 2
+        done
+        sleep 3
+    fi
     zjson "$W/status.json" status --json
     python3 - "$W/status.json" "$imp" <<'PY'
 import json, sys
@@ -469,6 +477,8 @@ for h in (st.get('hosts') or []):
 if out:
     print('IMP %d hosts now: %s' % (imp, ', '.join(out)))
 PY
+    say "the hosts on IMP $imp bring their interface back by themselves after its ready"
+    say "line drops (ITS: about two minutes; zoo patches 0009 and h316-down)"
 }
 
 next_steps() { # next_steps SYS

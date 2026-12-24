@@ -126,8 +126,9 @@ of this Pi the zoo should send IMP traffic to.  Then it:
   - runs `arpa external HOST <this Pi's address>` on the zoo (MIT-AI also with
     `--old-telnet`), which writes the host's `network.local.json` entry as an
     external host at this address and runs `arpa gen`;
-  - restarts only that host's IMP on the zoo so it sends to the Pi (and the
-    ITS hosts on that IMP after it; the rest of the zoo stays up);
+  - restarts only that host's IMP on the zoo so it sends to the Pi (the rest
+    of the zoo stays up; the other hosts on that IMP bring their interface
+    back by themselves, about two minutes for ITS);
   - writes `systems/<sys>/zoo-imp.do`: the simulator's `at -u imp` line, taken
     from the zoo's `arpa list --json`.  The boot scripts of the ARPA systems
     run it if it is there; without it they print "no zoo link - run
