@@ -10,10 +10,10 @@ PDP-10 applied.  The PiDP-10 package needs no other repository for it.
              -> BIN/pdp10-ka, BIN/pdp10-ki, BIN/pdp10-kl
   snapshot:  2026-12-24
 
-Local change for the PiDP-10: as in the former src/pdp10-arpanet-zoo, the
-makefile's KA10 PIDP10 block is completed with `-I../utils` and
-${PIDPPANEL}, so the panel build uses the package's own pinctrl at
-src/utils/pinctrl.
+Local change for the PiDP-10: as in the former src/pdp10-arpanet-zoo (and the
+stock src/pdp10 makefile), the makefile's PIDP10 blocks (PDP6, KA10, KI10,
+KL10, KS10) are completed with `-I../utils` and ${PIDPPANEL}, so every panel
+build uses the package's own pinctrl at src/utils/pinctrl.
 
 bin/pdp10-ka, bin/pdp10-ki, bin/pdp10-kl and bin/pidp10 are symlinks to
 BIN/ here (pidp10 -> BIN/pdp10-ka, the panel build pdpcontrol runs for a

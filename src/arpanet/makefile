@@ -1521,6 +1521,10 @@ IBM360 = ${IBM360D}/ibm360_cpu.c ${IBM360D}/ibm360_sys.c ${IBM360D}/ibm360_con.c
     ${IBM360D}/ibm360_vma.c
 IBM360_OPT = -I ${IBM360D} -DIBM360 -DUSE_INT64 -DUSE_SIM_CARD 
 
+PANELD = ../utils/pinctrl
+PIDPPANEL = ${PANELD}/gpiochip_bcm2712.c ${PANELD}/gpiochip_bcm2835.c \
+           ${PANELD}/gpiochip_rp1.c ${PANELD}/gpiolib.c ${PANELD}/util.c
+
 PDP6D = ${SIMHD}/PDP10
 ifneq (,${DISPLAY_OPT})
   PDP6_DISPLAY_OPT = 
@@ -1539,8 +1543,8 @@ PDP6 += ${PDP6D}/kx10_lights.c
 PDP6_LDFLAGS += -lusb-1.0
 endif
 ifneq (${PIDP10},)
-PDP6_OPT += -DPIDP10=1
-PDP6 += ${PDP6D}/ka10_pipanel.c
+PDP6_OPT += -DPIDP10=1 -I../utils
+PDP6 += ${PDP6D}/ka10_pipanel.c ${PIDPPANEL}
 endif
 
 H316D = ${SIMHD}/H316
@@ -1576,10 +1580,6 @@ KA10 += ${KA10D}/kx10_lights.c
 KA10_LDFLAGS += -lusb-1.0
 endif
 ifneq (${PIDP10},)
-PANELD = ../utils/pinctrl
-PIDPPANEL = ${PANELD}/gpiochip_bcm2712.c ${PANELD}/gpiochip_bcm2835.c \
-           ${PANELD}/gpiochip_rp1.c ${PANELD}/gpiolib.c ${PANELD}/util.c
-
 KA10_OPT += -DPIDP10=1 -I../utils
 KA10 += ${KA10D}/ka10_pipanel.c ${PIDPPANEL}
 endif
@@ -1605,8 +1605,8 @@ KI10 += ${KA10D}/kx10_lights.c
 KI10_LDFLAGS = -lusb-1.0
 endif
 ifneq (${PIDP10},)
-KI10_OPT += -DPIDP10=1
-KI10 += ${KI10D}/ka10_pipanel.c
+KI10_OPT += -DPIDP10=1 -I../utils
+KI10 += ${KA10D}/ka10_pipanel.c ${PIDPPANEL}
 endif
 
 KL10D = ${SIMHD}/PDP10
@@ -1621,8 +1621,8 @@ KL10 = ${KL10D}/kx10_cpu.c ${KL10D}/kx10_sys.c ${KL10D}/kx10_df.c \
     ${KL10D}/kl10_dn.c ${IMPUDP}
 KL10_OPT = -DKL=1 -DUSE_INT64 -DVM_IMPTIP -I ${KL10D} -DUSE_SIM_CARD ${NETWORK_OPT} 
 ifneq (${PIDP10},)
-KS10_OPT += -DPIDP10=1
-KS10 += ${KS10D}/ka10_pipanel.c
+KL10_OPT += -DPIDP10=1 -I../utils
+KL10 += ${KA10D}/ka10_pipanel.c ${PIDPPANEL}
 endif
 
 KS10D = ${SIMHD}/PDP10
@@ -1633,8 +1633,8 @@ KS10 = ${KS10D}/kx10_cpu.c ${KS10D}/kx10_sys.c ${KS10D}/kx10_disk.c \
     ${KS10D}/ks10_kmc.c ${KS10D}/ks10_dup.c ${KS10D}/kx10_imp.c ${IMPUDP}
 KS10_OPT = -DKS=1 -DUSE_INT64 -DVM_IMPTIP -I ${KS10D} ${NETWORK_OPT} 
 ifneq (${PIDP10},)
-KS10_OPT += -DPIDP10=1
-KS10 += ${KS10D}/ka10_pipanel.c
+KS10_OPT += -DPIDP10=1 -I../utils
+KS10 += ${KA10D}/ka10_pipanel.c ${PIDPPANEL}
 endif
 
 
