@@ -458,7 +458,7 @@ sync_images() { # sync_images SYS HOST LIST-INDEX
             return 0
         fi
     else
-        say "disk images: missing on this Pi: $missing"
+        say "disk images: missing on this Pi <to run $host>: $missing"
         if [ "$installed" != true ] || [ -z "$zsha" ]; then
             die "the zoo has no installed disk image for $host to copy: on the zoo, install it first (arpa images ... or start $host once there); nothing copied"
         fi
