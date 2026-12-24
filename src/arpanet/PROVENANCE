@@ -1,0 +1,26 @@
+This tree is the known-good PDP-10 simulator source for the PiDP-10's ARPA
+systems: aap's ka10-simh with every arpanet-zoo patch that belongs to the
+PDP-10 applied.  The PiDP-10 package needs no other repository for it.
+
+  upstream:  https://github.com/aap/ka10-simh
+  base ref:  5bd68975 (arpanet-zoo network.json, "sources.ka10-simh")
+  patches:   arpanet-zoo patches/0001..0011 (copies in zoo-patches/),
+             applied with git am --keep-cr
+  built:     make -j4 TESTS=0 PIDP10=1 pdp10-ka pdp10-ki pdp10-kl
+             -> BIN/pdp10-ka, BIN/pdp10-ki, BIN/pdp10-kl
+  snapshot:  2026-12-24
+
+Local change for the PiDP-10: as in the former src/pdp10-arpanet-zoo, the
+makefile's KA10 PIDP10 block is completed with `-I../utils` and
+${PIDPPANEL}, so the panel build uses the package's own pinctrl at
+src/utils/pinctrl.
+
+bin/pdp10-ka, bin/pdp10-ki, bin/pdp10-kl and bin/pidp10 are symlinks to
+BIN/ here (pidp10 -> BIN/pdp10-ka, the panel build pdpcontrol runs for a
+default boot).  The binaries are committed (force-added past the tree's
+BIN/ ignore): a fresh clone boots without a compiler.  They are this
+source built on a Raspberry Pi (aarch64, Debian 13 trixie, GLIBC_2.38);
+on an older Pi OS build them with the make command above.  suid and
+cap_sys_nice bits are not in git: run install/install.sh (or chmod +s and
+setcap on the real files in BIN) after a clone or an update that replaces
+a binary.

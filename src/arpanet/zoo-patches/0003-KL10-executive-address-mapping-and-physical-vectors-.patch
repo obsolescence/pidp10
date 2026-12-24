@@ -1,0 +1,133 @@
+From c5754ebef125c34e5787ac3ede18a77561862bef Mon Sep 17 00:00:00 2001
+From: aap <aap@localhost>
+Date: Sat, 28 Nov 2026 18:46:25 +0100
+Subject: [PATCH 3/4] KL10: executive address mapping and physical vectors for
+ devices.
+
+For the AN20, whose word transfers and interrupt vector are executive
+virtual addresses (on a KL10B with the section in bits 13-17: TOPS-20
+keeps its ARPANET buffers in section 5 and the interrupt instruction
+in section 1):
+
+exec_page_lookup_sect() maps such an address like a pager reference
+(it refills the TLB through load_tlb, sets the modified bit in the CST
+on a first write) but leaves the processor's page fail state alone.
+exec_page_lookup() stays as it was (section 0 only).
+
+A device's irq function may now return a physical address with
+IRQ_PHYS set; the interrupt instruction is then read from there
+instead of from the EPT.
+
+KL10 only (#if KL): no effect on the KA10, KI10 and KS10 builds.
+No existing device returns IRQ_PHYS.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP10/kx10_cpu.c  | 65 +++++++++++++++++++++++++++++++++++++++++++++++
+ PDP10/kx10_defs.h |  7 +++++
+ 2 files changed, 72 insertions(+)
+
+diff --git a/PDP10/kx10_cpu.c b/PDP10/kx10_cpu.c
+index 0d7770a6..e83bec5a 100644
+--- a/PDP10/kx10_cpu.c
++++ b/PDP10/kx10_cpu.c
+@@ -2978,6 +2978,66 @@ int exec_page_lookup(t_addr addr, int wr, t_addr *loc)
+     return 0;
+ }
+ 
++/*
++ * Executive virtual address for a device that transfers through the
++ * pager (the AN20's word transfers and interrupt vector).  On a KL10B
++ * the section is in bits 13-17 of addr.  The processor's page fail
++ * state is left alone.  Returns 1 if the page is not accessible.
++ */
++int exec_page_lookup_sect(t_addr addr, int wr, t_addr *loc)
++{
++    int      data;
++    int      page = (RMASK & addr) >> 9;
++    int      s = QKLB ? (int)((addr >> 18) & 037) : 0;
++    int      sav_sect = sect;
++    int      sav_pf = page_fault;
++    uint64   sav_fd = fault_data;
++
++    if (!page_enable) {
++        *loc = addr;
++        return 0;
++    }
++    if (!t20_page)
++        return exec_page_lookup(addr & RMASK, wr, loc);
++    data = e_tlb[page];
++    if (QKLB && ((data >> 18) & 037) != s)
++        data = 0;
++    if (data == 0) {
++        sect = s;
++        data = load_tlb(0, page, wr);
++        sect = sav_sect;
++        if (data == 0) {
++            page_fault = sav_pf;
++            fault_data = sav_fd;
++            return 1;
++        }
++    }
++    if ((data & KL_PAG_A) == 0) {
++        page_fault = sav_pf;
++        fault_data = sav_fd;
++        return 1;
++    }
++    if (wr && (data & KL_PAG_W) == 0) {
++        if ((data & KL_PAG_S) == 0) {
++            page_fault = sav_pf;
++            fault_data = sav_fd;
++            return 1;
++        }
++        /* First write: mark the page modified, as page_lookup does */
++        if ((cst & PG_MASK)) {
++            int  pg = data & 017777;
++            uint64 cst_val = M[(cst & PG_MASK) + pg];
++            M[(cst & PG_MASK) + pg] = (cst_msk & cst_val) | cst_dat | 1;
++        }
++        data |= KL_PAG_W;
++        e_tlb[page] = data;
++    }
++    page_fault = sav_pf;
++    fault_data = sav_fd;
++    *loc = ((data & 017777) << 9) + (addr & 0777);
++    return 0;
++}
++
+ int Mem_examine_word(int n, int wrd, uint64 *data) {
+     t_addr   addr = 0144 + (8 * n) + eb_ptr;
+ 
+@@ -5043,6 +5103,11 @@ st_pi:
+                 break;
+             }
+         }
++#if KL
++        if (AB & IRQ_PHYS)      /* Device gave a physical address */
++            AB &= ~IRQ_PHYS;
++        else
++#endif
+         if (AB & RSIGN)
+             AB &= 0777;
+         else
+diff --git a/PDP10/kx10_defs.h b/PDP10/kx10_defs.h
+index 7704578c..f0dff4c3 100644
+--- a/PDP10/kx10_defs.h
++++ b/PDP10/kx10_defs.h
+@@ -459,6 +459,13 @@ extern int      Mem_write_byte(int n, uint16 *data);
+  */
+ extern int      Mem_read_word(t_addr addr, uint64 *data, int ept);
+ extern int      Mem_write_word(t_addr addr, uint64 *data, int ept);
++#if KL
++/* Map an executive virtual address (with section on a KL10B), for
++   devices that transfer through the pager.  Returns 1 on failure. */
++extern int      exec_page_lookup_sect(t_addr addr, int wr, t_addr *loc);
++/* Flag for a device interrupt vector that is a physical address */
++#define IRQ_PHYS        020000000000
++#endif
+ 
+ #if MPX_DEV
+ extern void set_interrupt_mpx(int dev, int lvl, int mpx);
+-- 
+2.56.1
+

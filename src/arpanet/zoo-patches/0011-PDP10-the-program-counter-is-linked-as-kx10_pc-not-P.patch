@@ -1,0 +1,67 @@
+From 689ca39343e679279f0bdfbb8c3aff49a04314bc Mon Sep 17 00:00:00 2001
+From: aap <aap@papnet.eu>
+Date: Tue, 22 Dec 2026 19:33:24 +0100
+Subject: [PATCH] PDP10: the program counter is linked as kx10_pc, not PC.
+
+On the PiDP-10 build, stopping the simulator moved the program counter:
+TENEX on the panel died within minutes of the first STOP, single
+instruction and CONTINUE ("BUG AT 110120", UUO FROM MONITOR, then
+"BUG AT 073620", INSTRUCTION TRAP WHILE IN SCHEDULER).  Any stop did it,
+also a plain control-\ and "cont" from the console, without a step.
+
+The panel build reads its commands with libedit, which brings in the
+termcap library (libtinfo).  termcap has a global variable called PC, the
+pad character (a char), and the executable's global of the same name took
+its place: PC was the only symbol the panel binary exported.  When libedit
+set up the terminal for the first sim> prompt after a run (tgetent,
+setupterm, set_curterm), termcap stored the pad character, a zero, into
+the low byte of the simulator's program counter: stopped at 074042 (the
+idle loop at SCH0), the machine went on at 074000; stopped at 075345, at
+075000.  A gdb watchpoint on PC at the stop caught the write in
+set_curterm_sp (libtinfo), called from rl_callback_handler_install
+(libedit) in vm_read (ka10_pipanel.c).
+
+In TENEX's case 074000 is JRST 0(4), the end of a scheduler test routine
+(BLKT1), and AC 4 still held the return of the last test routine call,
+075362, in the wait list scan (SCHED1).  The clock interrupt that was
+pending at the stop saved 074000; the scheduler's PI 7 entry found it had
+interrupted itself and returned there; the scan went on with the idle
+loop's accumulators (AC 6 = 0, so AC 5 = 0 and the next "fork" came from
+location 0, the idle counter), called a test routine at a garbage
+address and executed a UUO in the monitor.  With "set cpu history" the
+whole path is visible from the interrupt at 46 to the JSR to the BUG.
+
+Now kx10_defs.h names the variable kx10_pc for the linker, by a
+#define PC, so all of the simulator's sources keep saying PC and the
+register is still called PC.  The panel binary exports nothing any
+more, and a stop leaves the PC alone.  Other builds were not affected
+(they do not link termcap; their only exported symbols are main and
+the like), but the name is changed for all of them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP10/kx10_defs.h | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/PDP10/kx10_defs.h b/PDP10/kx10_defs.h
+index 12993348..cb2d73d4 100644
+--- a/PDP10/kx10_defs.h
++++ b/PDP10/kx10_defs.h
+@@ -846,6 +846,14 @@ extern struct rh_dev rh[];
+ #endif
+ extern t_uint64   M[MAXMEMSIZE];
+ extern t_uint64   FM[];
++/* The program counter is linked as kx10_pc, not PC.  PC is also a global of
++   the termcap library (libtinfo: the pad character, a char), and an
++   executable's global of the same name takes the library's place: the
++   PiDP-10 build, linked with libedit and so with libtinfo, had its program
++   counter's low byte set to the pad character (zero) whenever libedit set
++   up the terminal for the first sim> prompt after a run.  The register is
++   still called PC (REG names are strings). */
++#define PC      kx10_pc
+ extern uint32   PC;
+ extern uint32   FLAGS;
+ 
+-- 
+2.56.1
+

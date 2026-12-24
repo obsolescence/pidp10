@@ -7008,7 +7008,9 @@ ld_exe:
     case 0131:/* DFN FCE|FAC */
 
 #if !PDP6
-              if (Mem_read(0, 0, 0, 0))
+              /* Read-pause-write: the AC is changed before the store,
+                 so a fault must come on the read. */
+              if (Mem_read(0, 0, 0, 1))
                   goto last;
               BR = MB;
               AR = get_reg(AC);
@@ -9601,6 +9603,7 @@ jrstf:
     case 0266: /* JSA */ /* FBR|SCE */
               AR = ((AR & RMASK) << 18) | ((PC + 1) & RMASK);
               MB = BR;
+              AD = PC;   /* Save PC in case fault on write */
               set_reg(AC, AR);
 #if !PDP6
               if (uuo_cycle | pi_cycle) {
@@ -9619,6 +9622,10 @@ jrstf:
 #endif
               PC = AB;
               if (Mem_write(0, 0)) {
+                 /* Restore AC and PC if fault: the instruction is
+                    restarted and must store the original AC again. */
+                 set_reg(AC, BR);
+                 PC = (t_addr)(AD & RMASK);
                  goto last;
               }
               break;
@@ -10402,7 +10409,7 @@ skip_op:
               set_reg(AC, AR);
               break;
     case 0472:    /* ORCBM */ /* FBR|FCEPSE */
-              if (Mem_read(0, 0, 0, 0))
+              if (Mem_read(0, 0, 0, 1))
                   goto last;
               AR = MB;
               AR = CM(AR & BR);         /* ORCB */

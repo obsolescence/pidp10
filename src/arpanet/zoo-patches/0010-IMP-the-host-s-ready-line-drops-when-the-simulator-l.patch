@@ -1,0 +1,80 @@
+From a5c2d63333a1cf79f1b255b4876763853b40bf2e Mon Sep 17 00:00:00 2001
+From: aap <aap@papnet.eu>
+Date: Tue, 22 Dec 2026 16:24:01 +0100
+Subject: [PATCH 10/10] IMP: the host's ready line drops when the simulator lets go
+ of the IMP.
+
+A host whose simulator stopped (TENEX halted and the simulator left, or
+the interface detached) stayed "ready" for its IMP for good: over UDP the
+ready line travels only with a datagram, and none came.  The IMP went on
+offering it messages, and arpanet-zoo, which judges an external host (a
+real machine, such as a PiDP-10, on a simulated IMP) by its IMP's view
+of the ready line, showed it up.  Now detach sends a flag-only datagram
+without the ready bit when the host was ready (NCP mode, every
+interface type), as a real machine's ready line drops when it is
+switched off.  A simulator that is only stopped (at its sim> prompt)
+still leaves the line as it was, as a halted processor did.
+
+udp_send (H316/h316_udp.c) sends a packet in one write when the
+simulation is not running.  TMXR puts each byte on the wire as soon as
+it is buffered then (for messages at ATTACH and the like), which on a
+datagram line made a one-byte datagram of every byte and recursed until
+the simulator crashed: the first try of the detach above sent 31,000
+one-byte datagrams and dumped core at QUIT.
+
+Not for the KS10, which has its own interface.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ H316/h316_udp.c  | 10 ++++++++++
+ PDP10/kx10_imp.c | 13 +++++++++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/H316/h316_udp.c b/H316/h316_udp.c
+index 97b08907..d18e500a 100644
+--- a/H316/h316_udp.c
++++ b/H316/h316_udp.c
+@@ -316,6 +316,16 @@ t_stat udp_send (DEVICE *dptr, int32 link, uint16 *pdata, uint16 count)
+   for (i = 0;  i < count;  ++i)  pkt.data[i] = htons(*pdata++);
+   pktlen = UDP_HEADER_LEN + count*sizeof(uint16);
+ 
++  //   Not running (a datagram sent from ATTACH, DETACH or at the end, such
++  // as the ready line dropping when the simulator lets go of the link): TMXR
++  // puts each byte on the wire as soon as it is buffered then, which on a
++  // datagram line is a datagram for each byte, and it recursed until the
++  // simulator crashed.  The packet goes out in one write instead.
++  if (!sim_is_running && udp_lines[link].sock != INVALID_SOCKET && udp_lines[link].conn) {
++    if (sim_write_sock (udp_lines[link].sock, (const char *)&pkt, pktlen) != pktlen)
++      sim_debug(IMP_DBG_UDP, dptr, "link %d - packet not sent (not running)\n", link);
++    return SCPE_OK;
++  }
+   // Send it and we're outta here ...
+   iret = tmxr_put_packet_ln (&udp_lines[link], (const uint8 *)&pkt, (size_t)pktlen);
+   //   A UDP link has no carrier: when nobody listens at the other end the
+diff --git a/PDP10/kx10_imp.c b/PDP10/kx10_imp.c
+index adbb4f36..c4a9fbd5 100644
+--- a/PDP10/kx10_imp.c
++++ b/PDP10/kx10_imp.c
+@@ -3505,6 +3505,19 @@ t_stat imp_attach(UNIT* uptr, CONST char* cptr)
+ t_stat imp_detach(UNIT* uptr)
+ {
+     if (uptr->flags & UNIT_ATT) {
++#if !KS
++        /* The host lets go of its line (the simulator leaves, or the
++           interface is detached): its ready line drops, as when a real
++           machine is switched off.  Over UDP the IMP learns that only
++           from a datagram, so one goes out; the IMP then takes the host
++           for down at once, instead of a host that is ready and never
++           answers. */
++        if ((uptr->flags & UNIT_NCP) && (uptr->STATUS & IMPHR)) {
++            uint16 flags = 0;
++            (void)udp_send (&imp_dev, imp_data.link, &flags, 1);
++            uptr->STATUS &= ~IMPHR;
++        }
++#endif
+         if (uptr->flags & UNIT_NCP)
+             udp_release (&imp_dev, imp_data.link);
+         /* If DHCP, release our IP address */
+-- 
+2.56.1
+

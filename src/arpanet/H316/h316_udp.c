@@ -316,6 +316,16 @@ t_stat udp_send (DEVICE *dptr, int32 link, uint16 *pdata, uint16 count)
   for (i = 0;  i < count;  ++i)  pkt.data[i] = htons(*pdata++);
   pktlen = UDP_HEADER_LEN + count*sizeof(uint16);
 
+  //   Not running (a datagram sent from ATTACH, DETACH or at the end, such
+  // as the ready line dropping when the simulator lets go of the link): TMXR
+  // puts each byte on the wire as soon as it is buffered then, which on a
+  // datagram line is a datagram for each byte, and it recursed until the
+  // simulator crashed.  The packet goes out in one write instead.
+  if (!sim_is_running && udp_lines[link].sock != INVALID_SOCKET && udp_lines[link].conn) {
+    if (sim_write_sock (udp_lines[link].sock, (const char *)&pkt, pktlen) != pktlen)
+      sim_debug(IMP_DBG_UDP, dptr, "link %d - packet not sent (not running)\n", link);
+    return SCPE_OK;
+  }
   // Send it and we're outta here ...
   iret = tmxr_put_packet_ln (&udp_lines[link], (const uint8 *)&pkt, (size_t)pktlen);
   //   A UDP link has no carrier: when nobody listens at the other end the

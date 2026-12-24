@@ -1,0 +1,167 @@
+From e4c5b61b26b63bfa21bff327147a092d5f5ba310 Mon Sep 17 00:00:00 2001
+From: aap <aap@papnet.eu>
+Date: Mon, 30 Nov 2026 02:13:20 +0100
+Subject: [PATCH 6/7] IMP: the WAITS interface as IMPSER drives it.
+
+From the IMP interrupt-level drivers of WAITS's IMPSER (JAM, Sept '71;
+the source is on the SAIL disk) and the K17 monitor of 16 Aug 1974:
+
+* Interrupts: output done on PIA<2:0>, input done on <5:3>, input end on
+  <8:6>, each set by its enable bit (ODPIEN, IDPIEN, IEPIEN) with the
+  channel in bits 0-2.  The MIT layout used before put input done on the
+  output channel and output done on the input channel.
+* Input: STRIN starts a message (clears input end); every word read with
+  DATAI is held until CLRWT lets the next one in; input end stays up
+  until the next STRIN, and the next message waits for it.  Before, a
+  DATAI fetched the next word at once, so the word read while IMPSER had
+  no buffer (HANG) was overwritten.
+* The interface has no host-ready control: with the IMP emulator the
+  host is reported ready when the monitor first gives a CONO.
+* IDPIEN clears the error bit (IMPERB does that).
+
+Tried with IMP 3050 on the H316 and linux-ncp: the IMP sees host 11 up,
+WAITS's reset to all hosts goes out and is answered, NCP echoes are
+answered, and a TELNET from WAITS to the Linux host connects, carries
+text both ways and closes.
+
+SET IMP WAITS only.  The two state bits are defined outside the
+#if KS block so that the KS10 build, which shares the input code,
+compiles (the pending patch had them inside).  Pending, like the
+previous commit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP10/kx10_imp.c | 59 +++++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 48 insertions(+), 11 deletions(-)
+
+diff --git a/PDP10/kx10_imp.c b/PDP10/kx10_imp.c
+index b8cc9669..d8f8d58d 100644
+--- a/PDP10/kx10_imp.c
++++ b/PDP10/kx10_imp.c
+@@ -181,6 +181,12 @@
+ #define CONI_TIMEOUT 3000000
+ #endif
+ 
++/* WAITS interface state kept in STATUS next to the shared bits (the
++   shared code tests them, so they exist in the KS10 build too, where
++   no unit is of type WAITS). */
++#define WA_LISTEN  0400000  /* STRIN given: take the next message from the IMP */
++#define WA_WAIT   01000000  /* a word was read: hold the next until CLRWT */
++
+ #define STATUS     u3
+ #define OPOS       u4    /* Output bit position */
+ #define IPOS       u5    /* Input bit position */
+@@ -875,6 +881,19 @@ static void check_interrupts (UNIT *uptr)
+         return;
+     }
+ 
++    if (GET_DTYPE(uptr->flags) == TYPE_WAITS) {
++        /* WAITS interface (IMPSER, "IMP INTERRUPT-LEVEL DRIVERS"): output
++           done on PIA<2:0>, input done on <5:3>, input end on <8:6>; the
++           error bit uses the input channels. */
++        if ((uptr->STATUS & IMPOD) && (imp_data.pia & 07))
++            set_interrupt(DEVNUM, imp_data.pia & 07);
++        if ((uptr->STATUS & (IMPID|IMPERR)) && ((imp_data.pia >> 3) & 07))
++            set_interrupt(DEVNUM, (imp_data.pia >> 3) & 07);
++        if ((uptr->STATUS & (IMPLW|IMPERR)) && ((imp_data.pia >> 6) & 07))
++            set_interrupt(DEVNUM, (imp_data.pia >> 6) & 07);
++        return;
++    }
++
+     if ((uptr->STATUS & (IMPERR | IMPIC)) == IMPERR)
+         set_interrupt(DEVNUM, imp_data.pia >> 6);
+     if ((uptr->STATUS & (IMPR | IMPIC)) == (IMPR | IMPIC))
+@@ -1005,6 +1024,11 @@ t_stat imp_devio(uint32 dev, uint64 *data)
+              check_interrupts(uptr);
+              break;
+         case TYPE_WAITS:
++             /* The interface has no host-ready control: the host is
++                ready once the monitor talks to it. */
++             if ((uptr->STATUS & IMPHR) == 0 && (uptr->flags & UNIT_NCP))
++                 imp_send_host_ready(dptr, &imp_data);
++             uptr->STATUS |= IMPHR;
+              if (*data & IMP_ODPIEN) {
+                  imp_data.pia &= ~07;
+                  imp_data.pia |= *data & 07;
+@@ -1015,7 +1039,7 @@ t_stat imp_devio(uint32 dev, uint64 *data)
+              if (*data & IMP_IDPIEN) {
+                  imp_data.pia &= ~070;
+                  imp_data.pia |= (*data & 07) << 3;
+-                 uptr->STATUS &= ~(IMPI32|IMPID);
++                 uptr->STATUS &= ~(IMPI32|IMPERR);    /* IMPERB clears the error so */
+                  if (*data & IMP_I32)
+                      uptr->STATUS |= IMPI32;
+              }
+@@ -1035,14 +1059,21 @@ t_stat imp_devio(uint32 dev, uint64 *data)
+              }
+              if (*data & IMP_STROUT)
+                  uptr->STATUS &= ~(IMPOD|IMPLHW);
+-             if (*data & IMP_CLRWT) { /* Not sure about this yet. */
+-                 uptr->STATUS &= ~IMPID;
+-             }
+-             if (*data & IMP_CLRST)   /* Not sure about this yet. */
+-                 uptr->STATUS &= ~IMPID;
++             /* Input: STRIN starts a new message (clears input end);
++                every word read with DATAI is held until CLRWT lets the
++                next one in.  IMPSER gives CLRWT before each word, with
++                or without CLRST, so CLRST changes nothing here. */
+              if (*data & IMP_STRIN) {
+-                 uptr->STATUS &= ~IMPID;
+-                 uptr->ILEN = 0;
++                 uptr->STATUS &= ~(IMPID|IMPLW|WA_WAIT);
++                 uptr->STATUS |= WA_LISTEN;
++                 if (uptr->ILEN == 0)
++                     uptr->STATUS &= ~IMPIB;
++                 sim_activate_abs(uptr, 100);
++             }
++             if (*data & IMP_CLRWT) {
++                 uptr->STATUS &= ~WA_WAIT;
++                 if (uptr->STATUS & IMPIB)
++                     sim_activate_abs(uptr, 100);
+              }
+              check_interrupts(uptr);
+              break;
+@@ -1101,6 +1132,8 @@ t_stat imp_devio(uint32 dev, uint64 *data)
+         *data = imp_data.ibuf;
+         if (GET_DTYPE(uptr->flags) == TYPE_BBN)
+             uptr->STATUS &= ~IMPID;          /* End of input waits for CONO. */
++        else if (GET_DTYPE(uptr->flags) == TYPE_WAITS)
++            uptr->STATUS = (uptr->STATUS & ~IMPID) | WA_WAIT;  /* Input end waits for STRIN. */
+         else
+             uptr->STATUS &= ~(IMPID|IMPLW);
+         sim_debug(DEBUG_DATAIO, dptr, "IMP %03o DATI %012llo %08x PC=%o\n",
+@@ -1315,9 +1348,10 @@ t_stat imp_srv(UNIT * uptr)
+         uptr->STATUS |= IMPOD;
+         check_interrupts (uptr);
+     }
+-    if (uptr->STATUS & IMPIB) {
++    if ((uptr->STATUS & IMPIB) && (GET_DTYPE(uptr->flags) != TYPE_WAITS ||
++        (uptr->STATUS & (WA_LISTEN|WA_WAIT|IMPID|IMPLW)) == WA_LISTEN)) {
+         uptr->STATUS &= ~IMPIB;
+-        if (GET_DTYPE(uptr->flags) != TYPE_BBN)
++        if (GET_DTYPE(uptr->flags) != TYPE_BBN && GET_DTYPE(uptr->flags) != TYPE_WAITS)
+             uptr->STATUS &= ~IMPLW;
+         imp_data.ibuf = 0;
+         l = (uptr->STATUS & IMPI32) ? 4 : 0;
+@@ -1331,6 +1365,8 @@ t_stat imp_srv(UNIT * uptr)
+                 break;
+              }
+         }
++        if (uptr->ILEN == 0 && GET_DTYPE(uptr->flags) == TYPE_WAITS)
++            uptr->STATUS &= ~WA_LISTEN;     /* The next message waits for STRIN. */
+         uptr->STATUS |= IMPID;
+         check_interrupts (uptr);
+     }
+@@ -1338,7 +1374,8 @@ t_stat imp_srv(UNIT * uptr)
+     /* The BBN interface holds the next message off until the end of the
+        last one has been acknowledged. */
+     if (uptr->ILEN == 0 && (uptr->STATUS & (IMPIB|IMPID)) == 0 &&
+-        !(GET_DTYPE(uptr->flags) == TYPE_BBN && (uptr->STATUS & IMPLW)))
++        !(GET_DTYPE(uptr->flags) == TYPE_BBN && (uptr->STATUS & IMPLW)) &&
++        !(GET_DTYPE(uptr->flags) == TYPE_WAITS && (uptr->STATUS & (IMPLW|WA_LISTEN)) != WA_LISTEN))
+         imp_packet_in(&imp_data);
+     /* Nothing else looks for messages from the IMP emulator while the
+        host is idle. */
+-- 
+2.56.1
+

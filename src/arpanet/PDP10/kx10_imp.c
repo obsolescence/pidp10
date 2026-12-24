@@ -1580,6 +1580,16 @@ imp_receive_udp (DEVICE *dev, struct imp_device *imp)
         /* The BBN interface remembers that the IMP's ready line dropped. */
         if (GET_DTYPE(imp_unit[0].flags) == TYPE_BBN && (imp_unit[0].STATUS & IMPR))
             imp_unit[0].STATUS |= IMPERR;
+        /* The MIT interface sets its IMP error flag, which interrupts
+           unless ITS asked for the interrupt on IMP ready instead
+           (IMPIC).  ITS then takes the IMP for crashed (IMPBER), and
+           its system job brings the interface up again when the IMP is
+           ready (IMPINI), with nothing kept of the old IMP. */
+        if (GET_DTYPE(imp_unit[0].flags) == TYPE_MIT && (imp_unit[0].STATUS & IMPR)) {
+            imp_unit[0].STATUS |= IMPERR;
+            imp_unit[0].STATUS &= ~IMPR;
+            check_interrupts (&imp_unit[0]);
+        }
         imp_unit[0].STATUS &= ~IMPR;
     }
     for (i = 1; i < count; i++) {
@@ -3495,6 +3505,19 @@ t_stat imp_attach(UNIT* uptr, CONST char* cptr)
 t_stat imp_detach(UNIT* uptr)
 {
     if (uptr->flags & UNIT_ATT) {
+#if !KS
+        /* The host lets go of its line (the simulator leaves, or the
+           interface is detached): its ready line drops, as when a real
+           machine is switched off.  Over UDP the IMP learns that only
+           from a datagram, so one goes out; the IMP then takes the host
+           for down at once, instead of a host that is ready and never
+           answers. */
+        if ((uptr->flags & UNIT_NCP) && (uptr->STATUS & IMPHR)) {
+            uint16 flags = 0;
+            (void)udp_send (&imp_dev, imp_data.link, &flags, 1);
+            uptr->STATUS &= ~IMPHR;
+        }
+#endif
         if (uptr->flags & UNIT_NCP)
             udp_release (&imp_dev, imp_data.link);
         /* If DHCP, release our IP address */

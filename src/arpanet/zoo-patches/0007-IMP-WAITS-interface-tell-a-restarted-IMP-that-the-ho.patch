@@ -1,0 +1,57 @@
+From bcd46c32318dd5108c1fc9ad27f1358e18c5b057 Mon Sep 17 00:00:00 2001
+From: aap <aap@papnet.eu>
+Date: Mon, 30 Nov 2026 03:30:35 +0100
+Subject: [PATCH 7/7] IMP: WAITS interface: tell a restarted IMP that the host
+ is up.
+
+The WAITS interface has no host-ready control, so the host is ready as
+long as the monitor runs; host ready went to the IMP emulator only at
+the first CONO.  An IMP restarted after that took host 11 for dead.  In
+NCP mode the once-a-second timer unit now repeats host ready for the
+WAITS type (and does nothing else in NCP mode: no DHCP or ARP there).
+
+NCP mode only: the timer unit now does nothing else in NCP mode (no
+DHCP, no ARP ageing), for every interface type; host ready is repeated
+for SET IMP WAITS.  The host-ready call is under #if !KS: in the
+KS10 build imp_send_host_ready() does not exist and the pending patch
+did not compile there.  Pending, like the previous two commits.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP10/kx10_imp.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/PDP10/kx10_imp.c b/PDP10/kx10_imp.c
+index d8f8d58d..d3ce0d60 100644
+--- a/PDP10/kx10_imp.c
++++ b/PDP10/kx10_imp.c
+@@ -1544,6 +1544,18 @@ t_stat imp_tim_srv(UNIT * uptr)
+ {
+     sim_activate_after(uptr, 1000000);              /* come back once per second */
+ 
++    if (imp_unit[0].flags & UNIT_NCP) {
++#if !KS
++        /* The WAITS interface has no host-ready control, so the line is
++           up all the time; tell an IMP that was restarted.  (The KS10
++           has no WAITS interface.) */
++        if (GET_DTYPE(imp_unit[0].flags) == TYPE_WAITS &&
++            (imp_unit[0].STATUS & IMPHR))
++            imp_send_host_ready(&imp_dev, &imp_data);
++#endif
++        return SCPE_OK;
++    }
++
+     imp_dhcp_timer(&imp_data);
+     imp_arp_age(&imp_data);
+ #if KS
+@@ -3397,6 +3409,7 @@ t_stat imp_attach(UNIT* uptr, CONST char* cptr)
+         /* Don't do the Ethernet stuff below. */
+         uptr->flags |= UNIT_ATT;
+         sim_activate(uptr, 1000);        /* Start looking for messages. */
++        sim_activate_after(&imp_unit[2], 1000000);    /* Host-ready refresh (WAITS) */
+         return SCPE_OK;
+     }
+ 
+-- 
+2.56.1
+

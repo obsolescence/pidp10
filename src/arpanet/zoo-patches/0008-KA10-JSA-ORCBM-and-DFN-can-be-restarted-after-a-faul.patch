@@ -1,0 +1,92 @@
+From 18cc625a49ac9448a7962827675b2159e9e6a7f6 Mon Sep 17 00:00:00 2001
+From: aap <aap@papnet.eu>
+Date: Tue, 22 Dec 2026 07:09:44 +0100
+Subject: [PATCH] KA10: JSA, ORCBM and DFN can be restarted after a fault on
+ their store.
+
+All three changed the processor's state before a store that can fault,
+so the instruction did not come out right when it was restarted:
+
+JSA loaded the AC with E,,PC+1 and the PC with E before it stored the
+old AC in E.  On a fault the trap saved PC = E, and the AC was gone.
+With the BBN pager TENEX copies a copy-on-write page on the write trap,
+stores the saved write data (location 572: the old AC) into E itself,
+and resumes at the saved PC: the program went on at E and executed the
+old AC as an instruction.  This killed TENEX BASIC, whose compiled
+programs call the shared run-time package BRTP.SAV with JSA 16,@762017
+into its copy-on-write code page: ILLEG INST 0 AT 600530.  Now the AC
+and the PC are restored on a fault, as PUSH and POP already do, and the
+JSA is restarted as a whole.
+
+ORCBM read its operand with a plain read, unlike the other boolean M
+forms, and DFN (which also loads the AC before the store) did the same.
+With the BBN pager the trap came on the write; TENEX stored the new value
+and restarted the instruction, which applied it a second time (ORCBM of
+5 with 3 gave 777777777775 instead of 777777777776).  Both now fetch
+with a read-pause-write cycle, so a fault comes on the read, before
+anything has changed.
+
+Found with a trace of the pager traps: JSA's write trap came with
+PC = AB = E, AC16 = 600527,,101 and 572 = 0 (the old AC16), and the
+next fetch was the 0 at 600527.  A test program that maps 24 pages
+copy-on-write and stores into each with one instruction (JSA, JSR,
+PUSHJ, PUSH, POP, MOVEM, AOS, EXCH, ADDB, ORCBM, DFN, DPB, IDPB, ILDB,
+BLT, SETOM, HLLZM, XCT, IMULM, HRRM, MOVNM, SOS) failed JSA (both from
+the page and from another page), ORCBM and DFN before and passes all
+now.
+
+The same restart applies to every pager that restarts the faulting
+instruction (ITS on the KA10, the KI10, KL10 and KS10 page fail): JSA
+there left the same state behind.  Only the BBN case was run.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP10/kx10_cpu.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/PDP10/kx10_cpu.c b/PDP10/kx10_cpu.c
+index e83bec5a..67afa3a3 100644
+--- a/PDP10/kx10_cpu.c
++++ b/PDP10/kx10_cpu.c
+@@ -7008,7 +7008,9 @@ ld_exe:
+     case 0131:/* DFN FCE|FAC */
+ 
+ #if !PDP6
+-              if (Mem_read(0, 0, 0, 0))
++              /* Read-pause-write: the AC is changed before the store,
++                 so a fault must come on the read. */
++              if (Mem_read(0, 0, 0, 1))
+                   goto last;
+               BR = MB;
+               AR = get_reg(AC);
+@@ -9601,6 +9603,7 @@ jrstf:
+     case 0266: /* JSA */ /* FBR|SCE */
+               AR = ((AR & RMASK) << 18) | ((PC + 1) & RMASK);
+               MB = BR;
++              AD = PC;   /* Save PC in case fault on write */
+               set_reg(AC, AR);
+ #if !PDP6
+               if (uuo_cycle | pi_cycle) {
+@@ -9619,6 +9622,10 @@ jrstf:
+ #endif
+               PC = AB;
+               if (Mem_write(0, 0)) {
++                 /* Restore AC and PC if fault: the instruction is
++                    restarted and must store the original AC again. */
++                 set_reg(AC, BR);
++                 PC = (t_addr)(AD & RMASK);
+                  goto last;
+               }
+               break;
+@@ -10402,7 +10409,7 @@ skip_op:
+               set_reg(AC, AR);
+               break;
+     case 0472:    /* ORCBM */ /* FBR|FCEPSE */
+-              if (Mem_read(0, 0, 0, 0))
++              if (Mem_read(0, 0, 0, 1))
+                   goto last;
+               AR = MB;
+               AR = CM(AR & BR);         /* ORCB */
+-- 
+2.56.1
+

@@ -1,0 +1,62 @@
+From 491d2947049bdc79aa2ae50be4c231f38d355d69 Mon Sep 17 00:00:00 2001
+From: aap <aap@papnet.eu>
+Date: Tue, 22 Dec 2026 16:24:01 +0100
+Subject: [PATCH 09/10] IMP: MIT interface: the IMP error flag when the IMP's
+ ready line drops.
+
+An ITS left running while its IMP was restarted never came back on the
+net until ITS itself was restarted (seen twice in arpanet-zoo, and every
+time with a real PiDP-10 that stays on while the zoo restarts).  The
+BBN interface remembers a drop of the IMP's ready line ("IMP was
+down"), and TENEX recovers; the MIT interface only cleared IMPR, so ITS
+saw no error at all.  KA ITS (SYSTEM; IMPOLD NCP2) resets its NCP state
+only through its IMP-error path: an interrupt with IMPERR takes it to
+IMPBER ("IMP CRASHED"), and the system job brings the interface up again
+(IMPINI: host ready, four NOPs) when the IMP is ready.  The "interface
+reset" message of a restarted IMP it merely logs ("Probably nothing
+useful to do about it"), and it went on waiting for RFNMs the new IMP
+never sends: the IMP got messages for ITS (an RFC from host 261) and
+ITS sent nothing back.
+
+Now a drop of the IMP's ready line while it was up sets IMPERR on the MIT
+interface too, and the interrupt is checked at once (a flag-only
+datagram from the IMP passed no interrupt check).  The H316 says so when
+it stops (arpanet-zoo patches/h316-down.patch: the IMP's ready line
+drops when it lets go of the interface); an IMP that only vanishes still
+cannot be seen.
+
+Tested in arpanet-zoo with MIT-AI (ITS 1652) on IMP 6: IMP 6 down and up
+with ITS left running; ITS logs "IMP CRASHED, STATUS=21202", then "IMP
+up again" by itself (its own retry, about two minutes later), and a
+TELNET from the Linux NCP host logs in (arpa test linux-telnet-mit-ai).
+Before: no message at all, hi3 not ready for good.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP10/kx10_imp.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/PDP10/kx10_imp.c b/PDP10/kx10_imp.c
+index d3ce0d60..adbb4f36 100644
+--- a/PDP10/kx10_imp.c
++++ b/PDP10/kx10_imp.c
+@@ -1580,6 +1580,16 @@ imp_receive_udp (DEVICE *dev, struct imp_device *imp)
+         /* The BBN interface remembers that the IMP's ready line dropped. */
+         if (GET_DTYPE(imp_unit[0].flags) == TYPE_BBN && (imp_unit[0].STATUS & IMPR))
+             imp_unit[0].STATUS |= IMPERR;
++        /* The MIT interface sets its IMP error flag, which interrupts
++           unless ITS asked for the interrupt on IMP ready instead
++           (IMPIC).  ITS then takes the IMP for crashed (IMPBER), and
++           its system job brings the interface up again when the IMP is
++           ready (IMPINI), with nothing kept of the old IMP. */
++        if (GET_DTYPE(imp_unit[0].flags) == TYPE_MIT && (imp_unit[0].STATUS & IMPR)) {
++            imp_unit[0].STATUS |= IMPERR;
++            imp_unit[0].STATUS &= ~IMPR;
++            check_interrupts (&imp_unit[0]);
++        }
+         imp_unit[0].STATUS &= ~IMPR;
+     }
+     for (i = 1; i < count; i++) {
+-- 
+2.56.1
+

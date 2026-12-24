@@ -13,3 +13,8 @@ tops603ka.zip
 systems/su-ai/*.ckd
 systems/su-ai/SYSTEM.DMP.*
 systems/su-ai/wa.log
+systems/*/zoo-imp.do
+systems/zoo-state.json
+systems/zoo.log
+systems/*/.zoo-staging/
+systems/*.bak-*/

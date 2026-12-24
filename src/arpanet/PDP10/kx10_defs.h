@@ -846,6 +846,14 @@ extern struct rh_dev rh[];
 #endif
 extern t_uint64   M[MAXMEMSIZE];
 extern t_uint64   FM[];
+/* The program counter is linked as kx10_pc, not PC.  PC is also a global of
+   the termcap library (libtinfo: the pad character, a char), and an
+   executable's global of the same name takes the library's place: the
+   PiDP-10 build, linked with libedit and so with libtinfo, had its program
+   counter's low byte set to the pad character (zero) whenever libedit set
+   up the terminal for the first sim> prompt after a run.  The register is
+   still called PC (REG names are strings). */
+#define PC      kx10_pc
 extern uint32   PC;
 extern uint32   FLAGS;
 

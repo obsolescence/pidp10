@@ -48,17 +48,17 @@ case $yn in
 	    myusername=$(whoami)
 	    mygroup=$(id -g -n)
 	    sudo chown -R $myusername:$mygroup /opt/pidp10
-	    # make sure pidp10 simulator has the right privileges
-	    # to access GPIO with root privileges:
-	    sudo chmod +s /opt/pidp10/bin/pidp10
-	    sudo chmod +s /opt/pidp10/bin/pdp10-ka
-	    sudo chmod +s /opt/pidp10/bin/pdp10-ki
-	    sudo chmod +s /opt/pidp10/bin/pdp10-ks
-	    # to run a RT thread:
-	    sudo setcap cap_sys_nice+ep /opt/pidp10/bin/pidp10
-	    sudo setcap cap_sys_nice+ep /opt/pidp10/bin/pdp10-ka
-	    sudo setcap cap_sys_nice+ep /opt/pidp10/bin/pdp10-ki
-	    sudo setcap cap_sys_nice+ep /opt/pidp10/bin/pdp10-ks
+	    # make sure the simulators have the right privileges:
+	    # to access GPIO with root privileges, and to run a RT thread.
+	    # The binaries are symlinks into src/arpanet/BIN: act on the real file.
+	    # A git update that replaces a binary loses these bits; re-run this.
+	    for f in pidp10 pdp10-ka pdp10-ki pdp10-kl pdp10-ks; do
+	        b="/opt/pidp10/bin/$f"
+	        [ -e "$b" ] || continue
+	        real=$(readlink -f "$b")
+	        sudo chmod +s "$real"
+	        sudo setcap cap_sys_nice+ep "$real"
+	    done
 	    ;;
     [Nn]* ) ;;
         * ) echo "Please answer yes or no.";;
@@ -66,14 +66,15 @@ esac
 
 
 # ---------------------------
-# Copy control scripts (pdpcontrol, pdp) to /usr/local/bin?
+# Copy control scripts (pdpcontrol, pdp, pidp10-2-zoo.sh) to /usr/local/bin?
 # ---------------------------
 echo
-read -p "Copy control script links (pdpcontrol, pdp) to /usr/local/bin? " yn
+read -p "Copy control script links (pdpcontrol, pdp, pidp10-2-zoo.sh) to /usr/local/bin? " yn
 case $yn in
     [Yy]* ) 
 	    sudo ln -i -s /opt/pidp10/bin/pdp.sh /usr/local/bin/pdp
 	    sudo ln -i -s /opt/pidp10/bin/pdpcontrol.sh /usr/local/bin/pdpcontrol
+	    sudo ln -i -s /opt/pidp10/bin/pidp10-2-zoo.sh /usr/local/bin/pidp10-2-zoo.sh
         ;;
     [Nn]* ) ;;
         * ) echo "Please answer yes or no.";;
@@ -205,30 +206,11 @@ case $yn in
 esac
 
 # ---------------------------
-# install source code of Richard Cornwell's PDP-10 emulators
+# The PDP-10 simulator source is in the repository: src/arpanet/ (the
+# patched ka10-simh, source of the binaries in src/arpanet/BIN and of the
+# bin/pdp10-ka, pdp10-ki, pdp10-kl, pidp10 symlinks).  There is nothing to
+# download for it; rebuilding is optional (see src/arpanet/PROVENANCE).
 # ---------------------------
-echo
-read -p "Download Richard Cornwell's PDP-10 emulator source code? " yn
-case $yn in
-    [Yy]* ) 
-        cd /opt/pidp10/src
-	rm -rf pidp10
-        git clone https://github.com/rcornwell/pidp10
-        # 20240312 delete duplicate files in Richard's pidp10 fork, we want the emulator
-	# and not a duplicate of all the other pidp10 files, that we already have
-	rm -r /opt/pidp10/src/pidp10/systems
-	rm -r /opt/pidp10/src/pidp10/install
-	rm -r /opt/pidp10/src/pidp10/bin
-	rm -r /opt/pidp10/src/pidp10/src/panama5
-	rm -r /opt/pidp10/src/pidp10/src/pidp10-test
-	rm -r /opt/pidp10/src/pidp10/src/scansw10
-	rm -r /opt/pidp10/src/pidp10/src/sty33
-        #git submodule sync
-        #git submodule update --init --recursive
-        ;;
-    [Nn]* ) ;;
-        * ) echo "Please answer yes or no.";;
-esac
 
 
 # ---------------------------

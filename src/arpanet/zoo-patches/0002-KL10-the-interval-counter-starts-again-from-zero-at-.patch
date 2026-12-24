@@ -1,0 +1,52 @@
+From a41abfef86df910392c2aa0ffedae6150dcd6b7b Mon Sep 17 00:00:00 2001
+From: aap <aap@localhost>
+Date: Sat, 28 Nov 2026 17:26:57 +0100
+Subject: [PATCH 2/4] KL10: the interval counter starts again from zero at the
+ period.
+
+When the interval counter reached the period the simulator set done
+and let the counter run on to overflow (4096 ticks, 40.96 ms) before
+the next interrupt.  TOPS-20 (APRSRV CLKINI, TIMIN0) sets a period of
+1 ms (100 ticks) and at each interrupt only clears done; it counts its
+scheduler alarm (SCKATM) in those milliseconds.  With an interrupt
+only every 42 ms its wake-ups came about 20 times late: a DUMPER
+restore read two tape records every 21 M instructions with the CPU
+idle in between.  Now the counter restarts at zero and the interrupt
+comes once a period; done still set at the next period sets overflow.
+
+KL10 only (dev_tim/tim_srv are under #if KL).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP10/kx10_cpu.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/PDP10/kx10_cpu.c b/PDP10/kx10_cpu.c
+index d50f14bf..0d7770a6 100644
+--- a/PDP10/kx10_cpu.c
++++ b/PDP10/kx10_cpu.c
+@@ -13847,12 +13847,17 @@ tim_srv(UNIT * uptr)
+ 
+     /* See if we are counting to overflow or period */
+     if (tim_val & 0100000) {
+-        tim_val = 020000 | tim_per;
+-        us = (double)((010000 - tim_per) * 10);
++        /* The counter reached the period: done, and it counts again
++           from zero, so the interrupts come once a period (TOPS-20
++           sets a period of 1 ms and only clears done at each one).
++           Done still set from the last period: overflow. */
++        if (tim_val & 020000)
++            tim_val |= 010000;
++        tim_val = (tim_val & 070000) | 0120000;
+     } else {
+-        tim_val = 0130000;
+-        us = (double)(tim_per * 10);
++        tim_val = (tim_val & 040000) | 0130000;
+     }
++    us = (double)((tim_per ? tim_per : 010000) * 10);
+     set_interrupt(4 << 2, mtr_irq);
+     (void)sim_activate_after_d(uptr, us);
+     return SCPE_OK;
+-- 
+2.56.1
+

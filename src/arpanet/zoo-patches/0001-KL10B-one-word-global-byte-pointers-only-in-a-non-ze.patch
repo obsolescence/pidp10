@@ -1,0 +1,91 @@
+From 152d961a6e9552ccb8da28291118cb82f6be8472 Mon Sep 17 00:00:00 2001
+From: aap <aap@localhost>
+Date: Sat, 28 Nov 2026 16:39:15 +0100
+Subject: [PATCH 1/4] KL10B: one-word global byte pointers only in a non-zero
+ section.
+
+The KL10 recognises a byte pointer with P > 36 as a one-word global
+pointer only when the instruction runs in a non-zero section; in
+section 0 it is an ordinary local pointer.  The simulator took it as
+global everywhere.  The TOPS-20 V4 EXEC (section 0, user mode) keeps
+a pointer with P=62 (620200,,1356) and DPBs through it during its
+initialisation; taken as global it page-faulted and the EXEC stopped
+with "?TOPS-20 command processor not properly initialized".
+
+KL10 model B only (QKLB && t20_page); no effect on other builds.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP10/kx10_cpu.c | 14 +++++++-------
+ 1 file changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/PDP10/kx10_cpu.c b/PDP10/kx10_cpu.c
+index fd27a9c1..d50f14bf 100644
+--- a/PDP10/kx10_cpu.c
++++ b/PDP10/kx10_cpu.c
+@@ -6663,7 +6663,7 @@ unasign:
+                   SC = (AR >> 24) & 077;   /* S */
+                   FE = (AR >> 30) & 077;   /* P */
+ #if KL
+-                  if (SC || (QKLB && t20_page && FE > 36)) {
++                  if (SC || (QKLB && t20_page && pc_sect != 0 && FE > 36)) {
+ #else
+                   if (SC) {
+ #endif
+@@ -6671,7 +6671,7 @@ unasign:
+ 
+                       f = 0;
+ #if KL
+-                      if (QKLB && t20_page && FE > 36) {
++                      if (QKLB && t20_page && pc_sect != 0 && FE > 36) {
+                           if (FE == 077)
+                               goto muuo;
+                           f = 1;
+@@ -6760,7 +6760,7 @@ unasign:
+                   AR = MB;
+                   SCAD = (AR >> 30) & 077;
+ #if KL
+-                  if (QKLB && t20_page && SCAD > 36) {  /* Extended pointer */
++                  if (QKLB && t20_page && pc_sect != 0 && SCAD > 36) {  /* Extended pointer */
+                       f = SCAD - 37;
+                       if (SCAD == 077)
+                           goto muuo;
+@@ -6855,7 +6855,7 @@ unasign:
+                   SC = (AR >> 24) & 077;
+                   SCAD = (AR >> 30) & 077;
+ #if KL
+-                  if (QKLB && t20_page && SCAD > 36) {   /* Extended pointer */
++                  if (QKLB && t20_page && pc_sect != 0 && SCAD > 36) {   /* Extended pointer */
+                       f = SCAD - 37;
+                       if (SCAD == 077)
+                           goto muuo;
+@@ -12598,7 +12598,7 @@ do_byte_setup(int n, int wr, int *pos, int *sz)
+     /* Advance pointer */
+ #if KL
+     if (QKLB && t20_page) {
+-        if (p > 36) {  /* Extended pointer */
++        if (p > 36 && pc_sect != 0) {  /* Extended pointer */
+             int i = p - 37;
+             *sz = s = _byte_adj[i].s;
+             p = _byte_adj[i].p;
+@@ -12889,7 +12889,7 @@ adj_byte(int n)
+     np = (p + (0777 ^ s) + 1) & 0777;
+ #if KL
+     if (QKLB && t20_page) {
+-        if (p > 36) {  /* Extended pointer */
++        if (p > 36 && pc_sect != 0) {  /* Extended pointer */
+             int i = p - 37;
+             s = _byte_adj[i].s;
+             p = _byte_adj[i].p;
+@@ -12950,7 +12950,7 @@ adv_byte(int n)
+     np = (p + (0777 ^ s) + 1) & 0777;
+ #if KL
+     if (QKLB && t20_page) {
+-        if (p > 36) {  /* Extended pointer */
++        if (p > 36 && pc_sect != 0) {  /* Extended pointer */
+             int i = p - 37;
+             s = _byte_adj[i].s;
+             p = _byte_adj[i].p;
+-- 
+2.56.1
+

@@ -1,0 +1,43 @@
+From 03806f4a7e0182a321baeb2eccc2272e9f95852f Mon Sep 17 00:00:00 2001
+From: aap <aap@papnet.eu>
+Date: Mon, 30 Nov 2026 02:13:20 +0100
+Subject: [PATCH 5/7] IMP: with the IMP emulator, only the device unit takes
+ messages.
+
+In NCP mode imp_send_packet() started the Ethernet unit, whose service
+then polled the UDP link every 1000 cycles for good.  Its test for a
+free input buffer looks at its own unit, which never has one in use, so
+every poll read the next message over the one the host was still
+reading.  WAITS lost 70 of 256 messages in its start-up reset burst this
+way.  The Ethernet service now does nothing in NCP mode; unit 0 polls
+for messages (with the clock) and holds the next one off as each
+interface type needs.
+
+NCP mode only (imp_eth_srv returns at once when unit 0 is in NCP
+mode).  Pending: this and the next commit come from the WAITS
+bring-up, which is still going on.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ PDP10/kx10_imp.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/PDP10/kx10_imp.c b/PDP10/kx10_imp.c
+index 7ba3dc38..b8cc9669 100644
+--- a/PDP10/kx10_imp.c
++++ b/PDP10/kx10_imp.c
+@@ -1424,6 +1424,11 @@ checksumadjust(uint8 *chksum, uint8 *optr,
+ 
+ t_stat imp_eth_srv(UNIT * uptr)
+ {
++    /* With the IMP emulator (NCP), unit 0 polls for messages itself and
++       knows when the host can take the next one; polling here as well
++       read messages into the buffer of one the host was still reading. */
++    if (imp_unit[0].flags & UNIT_NCP)
++        return SCPE_OK;
+     sim_clock_coschedule(uptr, 1000);              /* continue poll */
+ 
+     imp_timer_task(&imp_data);
+-- 
+2.56.1
+
