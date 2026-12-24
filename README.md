@@ -24,7 +24,7 @@ The world inside the PiDP-10 is not just the PDP-10 alone, but the entire MIT AI
 ## 1. Quick install & lookaround
 
     cd /opt
-    sudo git clone https://github.com/obsolescence/pidp10.git
+    sudo git clone --depth 1 https://github.com/obsolescence/pidp10.git
     /opt/pidp10/install/install.sh
 
 Questions that the install script asks you: self-explanatory, normally all would be answered with Y, except for installing the ITS source code and its dependencies. Do those later to save time.
@@ -106,7 +106,61 @@ machine at the zoo's IMP, running ITS or WAITS in its own simulator.  You need
 a zoo already installed and configured on another machine (a server on your
 network, reachable over ssh), and a zoo version with `arpa external`.
 
-Requirements:
+### Getting the zoo branch
+
+The ARPANET link is in the `zoo` branch of the PiDP-10 repository.  A branch is
+a second copy of the code kept beside the normal one in the same repository:
+`master` is the ordinary PiDP-10, `zoo` is the ordinary PiDP-10 plus this link
+(`pidp10-2-zoo.sh`, the boot hook, and the patched simulator tree in
+`src/arpanet`).  Until the link is merged into `master`, use `zoo`.  You do not
+need to know git for either track below - type the lines that fit your case.
+
+A fresh PiDP-10 (new SD card, or no /opt/pidp10 yet):
+
+    cd /opt
+    sudo git clone --depth 1 -b zoo https://github.com/obsolescence/pidp10.git pidp10
+    /opt/pidp10/install/install.sh
+
+`--depth 1` takes only the current files instead of the whole history: a much
+smaller download.
+
+A PiDP-10 you already have, maybe installed years ago:
+
+    cd /opt/pidp10
+    git fetch origin zoo
+    git checkout -f -B zoo origin/zoo
+    ./install/install.sh
+
+The `-f` throws away local changes inside /opt/pidp10 and just puts the zoo
+branch there ("override and just do it"); that is normally exactly what you
+want, and nothing outside /opt/pidp10 is touched.  If git refuses because of
+untracked files ("untracked working tree files would be overwritten by
+checkout"), delete the files it names and run the last two commands again.  If
+it says permission denied, put sudo in front of the git commands.
+
+If git still gives trouble, the simple fallback is to throw /opt/pidp10 away
+and do the fresh install:
+
+    sudo rm -rf /opt/pidp10
+    cd /opt
+    sudo git clone --depth 1 -b zoo https://github.com/obsolescence/pidp10.git pidp10
+    /opt/pidp10/install/install.sh
+
+That costs you the disk images and anything else you put in /opt/pidp10
+yourself; your zoo server is untouched.  Run `pidp10-2-zoo.sh` again afterwards
+to set the link up (it copies the disk images from the zoo).
+
+Later updates, while on the zoo branch:
+
+    cd /opt/pidp10
+    git pull
+    ./install/install.sh
+
+(Still on `zoo`; `git pull` gets the newest zoo branch, and install/install.sh
+is needed again because git does not keep the setuid bits of the updated
+simulator binaries.)
+
+### Requirements
 
 - the zoo and this PiDP-10 must be able to send UDP to each other: the host port
   (`21xxx`) and the IMP port (`20xxx`) of the link.  On the same local network that is
