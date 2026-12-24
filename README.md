@@ -91,9 +91,56 @@ See the two main project web sites mentioned at the top of the page to explore t
 **Source code and hacking about**
 <br>Assuming you let the installer run though all its options, you will find nearly a dozen software projects (the PDP-10, the terminals, the hooked-up other computers from the AI Lab). Edit-compile-run, and install your enhanced binaries in /opt/pidp10 once you are satisfied. Note that almost all these tools are projects stored here as live git submodules.
 <br>`pidp10/src/pdp10`: source code for Richard Cornwell's PDP-10 simulator. Use make X86=1 if you do not have a PiDP-10 front panel, it will run fine. 
+<br>`pidp10/src/arpanet`: the KA10/KI10/KL10 simulator source this package ships (aap's ka10-simh with arpanet-zoo's PDP-10 patches: the NCP IMP interface for the ARPANET). `bin/pdp10-ka`, `bin/pdp10-ki`, `bin/pdp10-kl` and `bin/pidp10` are symlinks to its `BIN/`; built binaries are committed, rebuilding is optional (see src/arpanet/PROVENANCE).
 <br>`pidp10/src/its`: the heart of the ITS beast. 
 <br>`pidp10/src/its/tools` you will find the peripheral projects.
 <br>`pidp10/src/sty`: a Teletype Model 33simulator with satisfying noises. But it is a quick hack, we had finish this in a hurry. Still, works fine.
+
+
+## 7. Joining an ARPANET: the arpanet-zoo
+
+The ARPA systems here (`systems/mit-ai` = MIT-AI, host 0206; `systems/su-ai` =
+SU-AI, host 013) can be hosts of an arpanet-zoo (github.com/aap/arpanet-zoo):
+the zoo runs the simulated IMPs and the network, while this PiDP-10 is a real
+machine at the zoo's IMP, running ITS or WAITS in its own simulator.  You need
+a zoo already installed and configured on another machine (a server on your
+network, reachable over ssh), and a zoo version with `arpa external`.
+
+One script does the PiDP-10 end and tells the zoo where this Pi is:
+
+    pidp10-2-zoo.sh                 menu: what host should this PiDP-10 be?
+    pidp10-2-zoo.sh mit-ai          MIT-AI (or su-ai for SU-AI)
+    pidp10-2-zoo.sh --status        what is set up here and at the zoo
+    pidp10-2-zoo.sh --check         does the zoo link still match both sides
+    pidp10-2-zoo.sh --undo mit-ai   make that host the zoo's own again
+    pidp10-2-zoo.sh --dry-run ...   say what would be done, change nothing
+
+It stops at the terminal to ask: the ssh login and arpanet-zoo directory on the
+zoo server (ssh asks for its password if it needs one), and which IPv4 address
+of this Pi the zoo should send IMP traffic to.  Then it:
+
+  - copies the system's disk images from the zoo's `run/nodes/<host>/media`
+    (only while that host is stopped on the zoo; checksummed; the old disks are
+    replaced unless you ask for a backup) - the images are the zoo's own,
+    already prepared, the same ones its simulated host uses;
+  - runs `arpa external HOST <this Pi's address>` on the zoo (MIT-AI also with
+    `--old-telnet`), which writes the host's `network.local.json` entry as an
+    external host at this address and runs `arpa gen`;
+  - restarts only that host's IMP on the zoo so it sends to the Pi (and the
+    ITS hosts on that IMP after it; the rest of the zoo stays up);
+  - writes `systems/<sys>/zoo-imp.do`: the simulator's `at -u imp` line, taken
+    from the zoo's `arpa list --json`.  The boot scripts of the ARPA systems
+    run it if it is there; without it they print "no zoo link - run
+    pidp10-2-zoo.sh first" and stop.  A preflight banner before the IMP block
+    shows the line and warns when this Pi no longer has the address that was
+    given to the zoo.
+
+Boot the system as usual (`pdpcontrol start 3` for MIT-AI via `boot.pi`, or
+front panel 0003 and READ IN for `boot.pidp`).  `arpa status` on the zoo then
+shows the host up when its IMP sees the host ready.  Re-run the script for
+another host (several can be configured at this Pi; boot one at a time), or
+`--undo` to give the host back to the zoo's own simulator.  The transcript is
+kept in `systems/zoo.log`; the state is `systems/zoo-state.json`.
 
 
 # Credit where credit is due
