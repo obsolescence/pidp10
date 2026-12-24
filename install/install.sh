@@ -943,14 +943,19 @@ walk_install() {
     # 5 -------------------------------------------------------- Pi settings
     step_begin 5 $total "Turning on the Pi features"
     if have raspi-config; then
-        step_note "${DIM}The front panel uses I2C; VNC lets you use the Pi remotely.${RESET}"
-        if ui_confirm "Turn on I2C and VNC now?" y; then
-            ensure_sudo
-            act_sudo "sudo -n raspi-config nonint do_i2c 0" || fail_exit "could not enable I2C"
-            act_sudo "sudo -n raspi-config nonint do_vnc 0" || fail_exit "could not enable VNC"
-            step_item "I2C and VNC enabled"
+        if [ "$(raspi-config nonint get_i2c 2>/dev/null)" = 0 ] && \
+           [ "$(raspi-config nonint get_vnc 2>/dev/null)" = 0 ]; then
+            step_item "I2C and VNC already enabled"
         else
-            step_item "Pi settings skipped"
+            step_note "${DIM}The front panel uses I2C; VNC lets you use the Pi remotely.${RESET}"
+            if ui_confirm "Turn on I2C and VNC now?" y; then
+                ensure_sudo
+                act_sudo "sudo -n raspi-config nonint do_i2c 0" || fail_exit "could not enable I2C"
+                act_sudo "sudo -n raspi-config nonint do_vnc 0" || fail_exit "could not enable VNC"
+                step_item "I2C and VNC enabled"
+            else
+                step_item "Pi settings skipped"
+            fi
         fi
     else
         step_note "${DIM}Not a Raspberry Pi (no raspi-config) — skipped.${RESET}"
