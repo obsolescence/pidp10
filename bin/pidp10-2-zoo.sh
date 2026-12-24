@@ -563,6 +563,29 @@ do_configure() {
         fi
     fi
 
+    local others o
+    others=$(python3 - "$STATE" "$sys" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    d = {}
+for one, e in (d.get('systems') or {}).items():
+    if one != sys.argv[2]:
+        print('%s:%s' % (one, e.get('host') or '?'))
+PY
+)
+    if [ -n "$others" ]; then
+        say "Also set up at this PiDP-10: $(printf '%s' "$others" | sed 's/:/ (/; s/$/)/' | tr '\n' ' ')"
+        say "(several hosts can be set up here; only one can be booted at a time - the zoo"
+        say "shows the others down while another is booted)"
+        if ! ask_yn "Keep them set up too?" y; then
+            say "release them first, then run this again:"
+            for o in $others; do say "  pidp10-2-zoo.sh --undo ${o%%:*}"; done
+            return 0
+        fi
+    fi
+
     step "Disk images"
     sync_images "$sys" "$host" "$idx"
 
