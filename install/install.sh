@@ -378,7 +378,9 @@ finish_screen() {  # $@ = message lines
     fi
     printf '\n%s\n\n' "$RULE" >&3
     local ln
-    for ln in "$@"; do printf '  %s\n' "$ln" >&3; done
+    for ln in "$@"; do
+        printf '%s\n' "$(clip_line "  $ln")" >&3
+    done
     printf '\n%s\n' "$RULE" >&3
     if [ -t 0 ] && [ "${NO_FINISH_WAIT:-0}" != 1 ]; then
         printf '\nPress Enter to continue... ' >&3
@@ -1084,60 +1086,74 @@ walk_privileges() {
 }
 
 # --- mode: check -------------------------------------------------------------
+CHECK_LINES=()
+check_item() {  # $1 = text; green checkmark (or red cross with a 2nd arg 'bad')
+    local mark="${GREEN}✓${RESET}"
+    [ "${2:-ok}" = bad ] && mark="${RED}✗${RESET}"
+    CHECK_LINES+=("$mark $1")
+}
+check_note() {
+    CHECK_LINES+=("$1")
+}
+
 walk_check() {
     local miss ok=1 name link want
+    CHECK_LINES=()
     step_begin 1 1 "Checking the installation (nothing is changed)"
     if [ ! -d "$PIDP_DIR" ]; then
-        step_item "No PiDP-10 directory at $PIDP_DIR" bad
-        finish_screen "Not installed yet at $PIDP_DIR."
+        check_item "No PiDP-10 directory at $PIDP_DIR" bad
+        finish_screen "${CHECK_LINES[@]}" "" "Not installed yet at $PIDP_DIR."
         return 0
     fi
-    step_item "PiDP-10 directory: $PIDP_DIR"
-    step_item "Owned by: $(stat -c '%U:%G' "$PIDP_DIR" 2>/dev/null || echo '?')"
+    check_item "PiDP-10 directory: $PIDP_DIR"
+    check_item "Owned by: $(stat -c '%U:%G' "$PIDP_DIR" 2>/dev/null || echo '?')"
     if git -c safe.directory="$PIDP_DIR" -C "$PIDP_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
-        step_item "Git checkout: yes"
+        check_item "Git checkout: yes"
     else
-        step_note "${YELLOW}Not a git checkout${RESET}"
+        check_note "${YELLOW}Not a git checkout${RESET}"
     fi
     miss="$(pkg_missing $PKGS_RUN)"
-    if [ -z "$miss" ]; then step_item "Runtime software: all present"
-    else step_item "Runtime software missing: $miss" bad; ok=0; fi
+    if [ -z "$miss" ]; then check_item "Runtime software: all present"
+    else check_item "Runtime software missing: $miss" bad; ok=0; fi
     miss="$(priv_missing_list)"
-    if [ -z "$miss" ]; then step_item "Simulator privileges: set"
-    else step_item "Simulator privileges missing: $miss" bad; ok=0; fi
+    if [ -z "$miss" ]; then check_item "Simulator privileges: set"
+    else check_item "Simulator privileges missing: $miss" bad; ok=0; fi
     for name in pdp pdpcontrol pidp10-2-zoo.sh; do
         link="/usr/local/bin/$name"; want="$(link_target "$name")"
         if [ -L "$link" ] && [ "$(readlink -f "$link" 2>/dev/null)" = "$(readlink -f "$want")" ]; then
-            step_item "Command linked: $name"
+            check_item "Command linked: $name"
         else
-            step_item "Command not linked: $name" bad; ok=0
+            check_item "Command not linked: $name" bad; ok=0
         fi
     done
     if have raspi-config; then
         if [ "$(raspi-config nonint get_i2c 2>/dev/null)" = 0 ] && \
            [ "$(raspi-config nonint get_vnc 2>/dev/null)" = 0 ] && \
            [ "$(raspi-config nonint get_ssh 2>/dev/null)" = 0 ]; then
-            step_item "I2C, VNC and SSH: enabled"
+            check_item "I2C, VNC and SSH: enabled"
         else
-            step_note "${YELLOW}I2C, VNC and/or SSH: not enabled${RESET}"
+            check_note "${YELLOW}I2C, VNC and/or SSH: not enabled${RESET}"
         fi
     fi
     if autostart_have "$HOME/.profile" || autostart_have "$HOME/.bash_profile"; then
-        step_item "Autostart: set up"
+        check_item "Autostart: set up"
     else
-        step_note "${YELLOW}Autostart: not set up${RESET}"
+        check_note "${YELLOW}Autostart: not set up${RESET}"
     fi
-    [ -s "$PIDP_DIR/manual.docx" ] && step_item "Manual: present" \
-        || step_note "${YELLOW}Manual: not downloaded${RESET}"
-    for name in its tops10-603 tops20 waits; do
-        if img_installed "$name"; then step_item "Disk images $(img_label "$name"): present"
-        else step_note "${YELLOW}Disk images $(img_label "$name"): not downloaded${RESET}"; ok=0; fi
-    done
-    [ -d "$PIDP_DIR/src/its/.git" ] && step_note "${DIM}ITS source: present (optional)${RESET}"
-    if [ "$ok" = 1 ]; then
-        finish_screen "${GREEN}Ready.${RESET}"
+    if [ -s "$PIDP_DIR/manual.docx" ]; then
+        check_item "Manual: present"
     else
-        finish_screen "${YELLOW}Not ready yet — run:  ./install.sh --install${RESET}"
+        check_note "${YELLOW}Manual: not downloaded${RESET}"
+    fi
+    for name in its tops10-603 tops20 waits; do
+        if img_installed "$name"; then check_item "Disk images $(img_label "$name"): present"
+        else check_note "${YELLOW}Disk images $(img_label "$name"): not downloaded${RESET}"; ok=0; fi
+    done
+    [ -d "$PIDP_DIR/src/its/.git" ] && check_note "${DIM}ITS source: present (optional)${RESET}"
+    if [ "$ok" = 1 ]; then
+        finish_screen "${CHECK_LINES[@]}" "" "${GREEN}Ready.${RESET}"
+    else
+        finish_screen "${CHECK_LINES[@]}" "" "${YELLOW}Not ready yet — run:  ./install.sh --install${RESET}"
     fi
 }
 
