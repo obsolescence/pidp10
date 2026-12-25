@@ -657,12 +657,16 @@ install_pkgs() { # $1 = human label, $2 = package list
     miss="$(pkg_missing $pkgs)"
     if [ -z "$miss" ]; then
         step_item "$label already installed"
-        return 0
-    fi
-    emit "${DIM}missing: $miss${RESET}"
-    if ! ui_confirm "Install required dependencies for running the PiDP-10?" y; then
-        step_note "${YELLOW}Skipped — the PiDP-10 needs these to run.${RESET}"
-        return 0
+        if ! ui_confirm "Re-run the dependency installation anyway?" n; then
+            return 0
+        fi
+        miss="$pkgs"
+    else
+        emit "${DIM}missing: $miss${RESET}"
+        if ! ui_confirm "Install required dependencies for running the PiDP-10?" y; then
+            step_note "${YELLOW}Skipped — the PiDP-10 needs these to run.${RESET}"
+            return 0
+        fi
     fi
     ensure_sudo
     act_sudo "sudo -n apt-get update -q" || fail_exit "apt-get update failed"
