@@ -266,8 +266,16 @@ repaint() {
 }
 
 use_plain_question() { # paint a question at the top and read the answer (TEXT [DEFAULT] [HINT])
-    local text="$1" def="${2:-}" hint="${3:-}" prompt ans='' qrow=$NEXT_ITEM
-    step_question "${YELLOW}? $text${RESET}"
+    local text="$1" def="${2:-}" hint="${3:-}" prompt ans='' qrow=$NEXT_ITEM qshow="${1%%$'\n'*}"
+    local line first=1
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ "$first" = 1 ]; then
+            step_question "${YELLOW}? $line${RESET}"
+            first=0
+        else
+            step_question "${YELLOW}$line${RESET}"
+        fi
+    done <<< "$text"
     if [ -n "$hint" ] && [ -n "$def" ]; then prompt="$hint [$def]: "
     elif [ -n "$hint" ]; then prompt="$hint: "
     elif [ -n "$def" ]; then prompt="[$def]: "
@@ -287,7 +295,7 @@ use_plain_question() { # paint a question at the top and read the answer (TEXT [
     if [ "$PLAIN" = 1 ]; then
         printf '  -> %s\n' "$REPLY" >&3
     else
-        paint_answered "$qrow" "$text" "$REPLY"
+        paint_answered "$qrow" "$qshow" "$REPLY"
     fi
 }
 
@@ -1065,7 +1073,7 @@ do_configure() {
     else
         emit "this Pi's address is ${MYADDR_DETECTED:-?} (from hostname -I)"
     fi
-    ask "IPv4 address the zoo should send IMP traffic to" "${MYADDR_DETECTED:-}" "IPv4 address"
+    ask $'IPv4 address the zoo should send IMP traffic to\n(Hit return for detected default)' "${MYADDR_DETECTED:-}" "IPv4 address"
     MYADDR=$REPLY
     is_ipv4 "$MYADDR" || die "'$MYADDR' is not an IPv4 address"
     step_item "This PiDP-10's address: $MYADDR"
