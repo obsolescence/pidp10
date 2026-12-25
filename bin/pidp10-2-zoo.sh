@@ -1347,7 +1347,7 @@ do_status() {
     local sys host myaddr
     require_tools ssh python3
     LOG_ON=0
-    step_begin 1 2 "This PiDP-10"
+    step_begin 1 1 "Zoo status"
     if [ ! -f "$STATE" ]; then
         step_note "${YELLOW}No zoo state yet: nothing is configured${RESET}"
         finish_screen "${DIM}Run pidp10-2-zoo.sh to set up a host.${RESET}"
@@ -1366,7 +1366,7 @@ do_status() {
         emit "  zoo-imp.do: $( [ -f "$P/systems/$sys/zoo-imp.do" ] && echo present || echo MISSING )"
         emit "  images: $(jget "$STATE" "images.$sys.release") $(jget "$STATE" "images.$sys.sha256")"
     done
-    step_begin 2 2 "At the zoo"
+    step_note "${DIM}At the zoo:${RESET}"
     [ -n "$W" ] && { rm -rf "$W"; W=""; }
     W=$(mktemp -d "${TMPDIR:-/tmp}/pidp10-zoo.XXXXXX") || die "cannot make a temporary directory"
     connect_zoo auto
@@ -1378,6 +1378,7 @@ do_status() {
         [ -n "$host" ] || continue
         step_item "$host: $(status_state "$host") — $(status_evidence "$host")"
     done
+    step_hint
     return 0
 }
 
