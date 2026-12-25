@@ -326,13 +326,13 @@ finish_screen() {  # $@ = message lines
     if [ "$PLAIN" = 1 ]; then
         printf '\n%s\n' "$RULE" >&3
         local ln
-        for ln in "$@"; do printf '  %s\n' "$ln" >&3; done
+        for ln in "$@"; do printf '%s\n' "$(clip_line "  $ln")" >&3; done
         printf '%s\n\n' "$RULE" >&3
         return 0
     fi
     printf '\n%s\n\n' "$RULE" >&3
     local ln
-    for ln in "$@"; do printf '  %s\n' "$ln" >&3; done
+    for ln in "$@"; do printf '%s\n' "$(clip_line "  $ln")" >&3; done
     printf '\n%s\n' "$RULE" >&3
     if [ -t 0 ] && [ "${NO_FINISH_WAIT:-0}" != 1 ]; then
         printf '\nPress Enter to continue... ' >&3
@@ -706,8 +706,23 @@ connect_zoo() { # connect_zoo [auto]
              -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
     emit "connecting to $target (ssh asks for its password if it needs one)..."
     [ "$PLAIN" = 0 ] && at "$ROWS" 1
-    if ! zssh true >/dev/null 2>&1; then
-        die "could not log in to $target over ssh; check the login name, host and password (try: ssh $target)"
+    local zerr zline
+    if ! zerr=$(zssh true 2>&1 >/dev/null); then
+        zline=$(printf '%s\n' "$zerr" | grep -v '^Warning: Permanently added' | tail -n 1)
+        local -a msg=("${RED}Could not connect to the zoo server at $target.${RESET}" "")
+        [ -z "$zline" ] || msg+=("${DIM}ssh said: $zline${RESET}" "")
+        msg+=("The zoo runs on another machine; this script reaches it over ssh." \
+              "Nothing was set up." \
+              "" \
+              "Check that:" \
+              "  - this PiDP-10 can reach the zoo server (same local network," \
+              "    or a VPN such as Tailscale)" \
+              "  - the login name and server name are right: ssh $target" \
+              "  - ssh is running on the zoo server and accepts the login" \
+              "" \
+              "Then run pidp10-2-zoo.sh again.")
+        finish_screen "${msg[@]}"
+        exit 1
     fi
     if ! zssh "cd $zpath && [ -x ./arpa ]" >/dev/null 2>&1; then
         die "$target: no arpanet-zoo at $zpath (there is no ./arpa there)"
