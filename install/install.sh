@@ -627,23 +627,13 @@ link_target() { # $1 = name in /usr/local/bin
 }
 
 install_links() {
-    local name link want miss=""
+    local name link want linked=0
     for name in pdp pdpcontrol pidp10-2-zoo.sh; do
-        link="/usr/local/bin/$name"
         want="$(link_target "$name")"
-        [ -e "$want" ] || { miss="$miss $name"; continue; }
-        if [ -L "$link" ] && [ "$(readlink -f "$link" 2>/dev/null)" = "$(readlink -f "$want")" ]; then
-            continue
-        fi
-        miss="$miss $name"
+        [ -e "$want" ] && linked=1
     done
-    miss="${miss# }"
-    if [ -z "$miss" ]; then
-        step_item "Commands already in /usr/local/bin: pdp, pdpcontrol, pidp10-2-zoo.sh"
-        return 0
-    fi
-    if ! ui_confirm "Add the commands to /usr/local/bin (pdp, pdpcontrol, pidp10-2-zoo.sh)?" y; then
-        step_note "${YELLOW}Command links skipped.${RESET}"
+    if [ "$linked" = 0 ]; then
+        step_note "${YELLOW}No command scripts found in $PIDP_DIR/bin${RESET}"
         return 0
     fi
     ensure_sudo
@@ -651,7 +641,6 @@ install_links() {
         link="/usr/local/bin/$name"
         want="$(link_target "$name")"
         [ -e "$want" ] || { step_note "${YELLOW}Not in this checkout: $want${RESET}"; continue; }
-        if [ -L "$link" ] && [ "$(readlink -f "$link" 2>/dev/null)" = "$(readlink -f "$want")" ]; then continue; fi
         act_sudo "sudo -n ln -sfn '$want' '$link'" || fail_exit "could not link $link"
     done
     step_item "Commands in /usr/local/bin: pdp, pdpcontrol, pidp10-2-zoo.sh"
