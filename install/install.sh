@@ -1007,15 +1007,17 @@ walk_install() {
     step_begin 5 $total "Turning on the Pi features"
     if have raspi-config; then
         if [ "$(raspi-config nonint get_i2c 2>/dev/null)" = 0 ] && \
-           [ "$(raspi-config nonint get_vnc 2>/dev/null)" = 0 ]; then
-            step_item "I2C and VNC already enabled"
+           [ "$(raspi-config nonint get_vnc 2>/dev/null)" = 0 ] && \
+           [ "$(raspi-config nonint get_ssh 2>/dev/null)" = 0 ]; then
+            step_item "I2C, VNC and SSH already enabled"
         else
-            step_note "${DIM}The front panel uses I2C; VNC lets you use the Pi remotely.${RESET}"
-            if ui_confirm "Turn on I2C and VNC now?" y; then
+            step_note "${DIM}The front panel uses I2C; VNC and SSH let you use the Pi remotely.${RESET}"
+            if ui_confirm "Turn on I2C, VNC and SSH now?" y; then
                 ensure_sudo
                 act_sudo "sudo -n raspi-config nonint do_i2c 0" || fail_exit "could not enable I2C"
                 act_sudo "sudo -n raspi-config nonint do_vnc 0" || fail_exit "could not enable VNC"
-                step_item "I2C and VNC enabled"
+                act_sudo "sudo -n raspi-config nonint do_ssh 0" || fail_exit "could not enable SSH"
+                step_item "I2C, VNC and SSH enabled"
             else
                 step_item "Pi settings skipped"
             fi
@@ -1112,10 +1114,11 @@ walk_check() {
     done
     if have raspi-config; then
         if [ "$(raspi-config nonint get_i2c 2>/dev/null)" = 0 ] && \
-           [ "$(raspi-config nonint get_vnc 2>/dev/null)" = 0 ]; then
-            step_item "I2C and VNC: enabled"
+           [ "$(raspi-config nonint get_vnc 2>/dev/null)" = 0 ] && \
+           [ "$(raspi-config nonint get_ssh 2>/dev/null)" = 0 ]; then
+            step_item "I2C, VNC and SSH: enabled"
         else
-            step_note "${YELLOW}I2C and/or VNC: not enabled${RESET}"
+            step_note "${YELLOW}I2C, VNC and/or SSH: not enabled${RESET}"
         fi
     fi
     if autostart_have "$HOME/.profile" || autostart_have "$HOME/.bash_profile"; then
