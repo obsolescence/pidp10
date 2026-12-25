@@ -265,10 +265,14 @@ repaint() {
     at "$ROWS" 1
 }
 
-use_plain_question() { # paint a question at the top and read the answer
-    local text="$1" def="${2:-}" prompt ans='' qrow=$NEXT_ITEM
+use_plain_question() { # paint a question at the top and read the answer (TEXT [DEFAULT] [HINT])
+    local text="$1" def="${2:-}" hint="${3:-}" prompt ans='' qrow=$NEXT_ITEM
     step_question "${YELLOW}? $text${RESET}"
-    if [ -n "$def" ]; then prompt="[$def]: "; else prompt="answer: "; fi
+    if [ -n "$hint" ] && [ -n "$def" ]; then prompt="$hint [$def]: "
+    elif [ -n "$hint" ]; then prompt="$hint: "
+    elif [ -n "$def" ]; then prompt="[$def]: "
+    else prompt="$text: "
+    fi
     if [ "$PLAIN" = 1 ]; then
         printf '  %s' "$prompt" >&3
         read -r ans || ans=''
@@ -314,8 +318,8 @@ ui_confirm() {  # $1 = question, $2 = default y|n. 0 = yes
     [ "$yn" = yes ]
 }
 
-ask() { # ask PROMPT [DEFAULT] -> answer in $REPLY
-    use_plain_question "$1" "${2:-}"
+ask() { # ask PROMPT [DEFAULT] [HINT] -> answer in $REPLY
+    use_plain_question "$1" "${2:-}" "${3:-}"
 }
 ask_yn() { # ask_yn PROMPT [y|n] -> 0 for yes
     ui_confirm "$1" "${2:-y}"
@@ -693,9 +697,9 @@ connect_zoo() { # connect_zoo [auto]
     else
         step_note "${DIM}The zoo runs on another machine; this Pi talks to it over ssh.${RESET}"
         step_note "${DIM}The zoo is not started or stopped from here.${RESET}"
-        ask "SSH login on the zoo server (user@host)" "${saved_t:-}"
+        ask "SSH login on the zoo server (user@host)" "${saved_t:-}" "user@host"
         t=$REPLY
-        ask "arpanet-zoo directory on that server" "${saved_p:-~/arpanet-zoo}"
+        ask "arpanet-zoo directory on that server" "${saved_p:-~/arpanet-zoo}" "directory"
         pth=$REPLY
     fi
     [ -n "$t" ] || die "no ssh login given"
@@ -1061,7 +1065,7 @@ do_configure() {
     else
         emit "this Pi's address is ${MYADDR_DETECTED:-?} (from hostname -I)"
     fi
-    ask "IPv4 address the zoo should send IMP traffic to" "${MYADDR_DETECTED:-}"
+    ask "IPv4 address the zoo should send IMP traffic to" "${MYADDR_DETECTED:-}" "IPv4 address"
     MYADDR=$REPLY
     is_ipv4 "$MYADDR" || die "'$MYADDR' is not an IPv4 address"
     step_item "This PiDP-10's address: $MYADDR"
@@ -1078,7 +1082,7 @@ do_configure() {
                 h=$(conf_get "$s" host); o=$(conf_get "$s" octal)
                 step_note "$num) $s — $h ($o): $(host_info "$h")"
             done
-            ask "Number or name" ""
+            ask "Number or name" "" "host number or name"
             ans=$REPLY
             case "$ans" in
                 '') die "no host chosen" ;;
@@ -1487,7 +1491,7 @@ menu_undo_choice() {
         num=$((num + 1))
         step_note "$num) $s"
     done
-    ask "Number or name" ""
+    ask "Number or name" "" "system number or name"
     ans=$REPLY
     case "$ans" in
         '') return 0 ;;
