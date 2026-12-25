@@ -991,7 +991,7 @@ walk_install() {
     step_hint
 
     # 4 -------------------------------------------------------- runtime deps
-    step_begin 4 $total "Installing the software the PiDP-10 needs"
+    step_begin 4 $total "Installing dependencies that the PiDP-10 needs"
     install_pkgs "PiDP-10 software" "$PKGS_RUN"
     if have dconf && [ -f "$PIDP_DIR/install/pidp10tilix.conf" ]; then
         if [ "$DRY" = 1 ]; then
