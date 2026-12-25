@@ -659,16 +659,14 @@ install_links() {
 
 # --- packages ----------------------------------------------------------------
 install_pkgs() { # $1 = human label, $2 = package list
-    local label="$1" pkgs="$2" miss n
+    local label="$1" pkgs="$2" miss
     miss="$(pkg_missing $pkgs)"
     if [ -z "$miss" ]; then
         step_item "$label already installed"
         return 0
     fi
     emit "${DIM}missing: $miss${RESET}"
-    set -- $miss; n=$#
-    if [ "$n" = 1 ]; then local np="1 package"; else local np="$n packages"; fi
-    if ! ui_confirm "Install the missing $label now ($np)?" y; then
+    if ! ui_confirm "Install required dependencies for running the PiDP-10?" y; then
         step_note "${YELLOW}Skipped — the PiDP-10 needs these to run.${RESET}"
         return 0
     fi
