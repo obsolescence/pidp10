@@ -1376,7 +1376,10 @@ do_status() {
     for sys in $(list_systems); do
         host=$(jget "$STATE" "systems.$sys.host")
         [ -n "$host" ] || continue
-        step_item "$host: $(status_state "$host") — $(status_evidence "$host")"
+        local st ev
+        st=$(status_state "$host"); ev=$(status_evidence "$host")
+        step_item "$host: ${st:-?}"
+        [ -n "$ev" ] && emit "$host: ${st:-?} — $ev"
     done
     step_hint
     return 0
