@@ -13,9 +13,8 @@
 #   PIDP10_DIR=/opt/pidp10 ...          the PiDP-10 directory (default /opt/pidp10)
 #
 # WHAT IT DOES
-#   1. checks the machine (not root, /opt/pidp10, git checkout, network, disk),
-#   2. gives you ownership of /opt/pidp10 and gives the simulator binaries the
-#      privileges the front panel needs,
+#   1. checks the machine (not root, /opt/pidp10, fixes ownership, git checkout, network, disk),
+#   2. gives the simulator binaries the privileges the front panel needs,
 #   3. puts pdp, pdpcontrol and pidp10-2-zoo.sh in /usr/local/bin,
 #   4. installs the software the PiDP-10 needs at run time,
 #   5. enables I2C and VNC on a Raspberry Pi,
@@ -542,6 +541,21 @@ priv_missing_list() {  # prints the binaries that lack setuid or cap_sys_nice
     printf '%s' "${miss# }"
 }
 
+ensure_owner() {  # take ownership of $PIDP_DIR when a sudo git clone left it root-owned
+    local owner; owner="$(id -un):$(id -g -n)"
+    [ -d "$PIDP_DIR" ] || return 0
+    if [ "$(stat -c %U:%G "$PIDP_DIR" 2>/dev/null)" = "$owner" ] && [ -w "$PIDP_DIR" ]; then
+        return 0
+    fi
+    ensure_sudo
+    act_sudo "sudo -n chown -R $owner '$PIDP_DIR'" || fail_exit "chown of $PIDP_DIR failed"
+    if [ "$DRY" = 0 ]; then
+        touch "$PIDP_DIR/.pidp10-write-test" 2>/dev/null && rm -f "$PIDP_DIR/.pidp10-write-test" \
+            || fail_exit "$PIDP_DIR is not writable by $(id -un)"
+    fi
+    step_item "$PIDP_DIR now belongs to $owner"
+}
+
 apply_privileges() {  # $1 = 1 to show the explanation / ask
     local f b real miss
     local owner; owner="$(id -un):$(id -g -n)"
@@ -562,20 +576,17 @@ apply_privileges() {  # $1 = 1 to show the explanation / ask
         return 0
     fi
     if [ "${1:-0}" = 1 ]; then
+        local question="Set up simulator privileges now?"
+        [ "$need_owner" = 1 ] && question="Set up simulator privileges (and take ownership of $PIDP_DIR) now?"
         step_note "${DIM}The front panel needs these privileges; an update wipes them.${RESET}"
-        if ! ui_confirm "Set up simulator privileges (and take ownership of $PIDP_DIR) now?" y; then
+        if ! ui_confirm "$question" y; then
             step_note "${YELLOW}Skipped — the front panel may stay dark until this is fixed.${RESET}"
             return 0
         fi
     fi
     ensure_sudo
     if [ "$need_owner" = 1 ] || [ ! -w "$PIDP_DIR" ]; then
-        act_sudo "sudo -n chown -R $owner '$PIDP_DIR'" || fail_exit "chown of $PIDP_DIR failed"
-        if [ "$DRY" = 0 ]; then
-            touch "$PIDP_DIR/.pidp10-write-test" 2>/dev/null && rm -f "$PIDP_DIR/.pidp10-write-test" \
-                || fail_exit "$PIDP_DIR is not writable by $(id -un)"
-        fi
-        step_item "$PIDP_DIR now belongs to $owner"
+        ensure_owner
     else
         step_item "$PIDP_DIR belongs to $owner"
     fi
@@ -949,7 +960,8 @@ walk_install() {
     esac
     if [ -d "$PIDP_DIR" ]; then
         step_item "PiDP-10 directory: $PIDP_DIR"
-        if git -C "$PIDP_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
+        ensure_owner
+        if git -c safe.directory="$PIDP_DIR" -C "$PIDP_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
             step_item "Git checkout recognised"
         else
             step_note "${YELLOW}Not a git checkout — updates will have to be copied in by hand.${RESET}"
@@ -1092,7 +1104,7 @@ walk_check() {
     fi
     step_item "PiDP-10 directory: $PIDP_DIR"
     step_item "Owned by: $(stat -c '%U:%G' "$PIDP_DIR" 2>/dev/null || echo '?')"
-    if git -C "$PIDP_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
+    if git -c safe.directory="$PIDP_DIR" -C "$PIDP_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
         step_item "Git checkout: yes"
     else
         step_note "${YELLOW}Not a git checkout${RESET}"
