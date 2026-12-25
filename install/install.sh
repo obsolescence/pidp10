@@ -709,12 +709,12 @@ img_installed() { # 0 when all the disk files of image $1 are present
     done < <(img_files "$k")
     return 0
 }
-get_image() { # $1 = key
-    local k="$1" arc url dir label
+get_image() { # $1 = key, $2 = 1 to download a fresh copy even when the archive is present
+    local k="$1" force="${2:-0}" arc url dir label
     arc="$(img_archive "$k")"; url="$(img_url "$k")"; label="$(img_label "$k")"
     dir="$(dirname "$arc")"
     if [ "$DRY" = 1 ]; then
-        act "wget -q -O '$arc' '$url'" "(dry run: downloading $label)"
+        act "wget --progress=dot:mega -O '$arc' '$url'" "(dry run: downloading $label)"
         case "$k" in
             waits) act "tar -xzf '$arc' -C '$PIDP_DIR/'" "(dry run: extracting WAITS)" ;;
             *)     act "unzip -o -d '$dir' '$arc'" "(dry run: unpacking $label)" ;;
@@ -723,13 +723,13 @@ get_image() { # $1 = key
         return 0
     fi
     mkdir -p "$dir" 2>/dev/null || fail_exit "cannot create the directory $dir"
-    if [ "${FORCE_DOWNLOAD:-0}" != 1 ] && [ -s "$arc" ]; then
+    if [ "$force" != 1 ] && [ -s "$arc" ]; then
         emit "using the archive already here: $arc"
     else
         rm -f "$arc.part"
         step_note "Downloading $label disk images (this can take a few minutes)..."
-        say_cmd "wget -q -O '$arc' '$url'"
-        if ! stream "wget -q --tries=3 --timeout=30 -O '$arc.part' '$url'"; then
+        say_cmd "wget --progress=dot:mega --tries=3 --timeout=30 -O '$arc.part' '$url'"
+        if ! stream "wget --progress=dot:mega --tries=3 --timeout=30 -O '$arc.part' '$url'"; then
             rm -f "$arc.part"
             fail_exit "download of $label failed — check the network and run the installer again"
         fi
@@ -755,34 +755,21 @@ get_image() { # $1 = key
 }
 
 install_images() {
-    local k missing="" labels="" all="its tops10-603 tops20 waits"
-    for k in $all; do
-        if ! img_installed "$k"; then
-            missing="$missing $k"
-            labels="${labels:+$labels, }$(img_label "$k")"
-        fi
-    done
-    missing="${missing# }"
-    if [ -z "$missing" ]; then
-        step_item "Disk images already present (ITS, TOPS-10, TOPS-20, WAITS)"
-        if ui_confirm "Download fresh copies of the disk images (about 430 MB)?" n; then
-            missing="$all"; FORCE_DOWNLOAD=1
+    local k label
+    step_note "${DIM}Disk images are the operating systems you can boot; big downloads.${RESET}"
+    for k in its tops10-603 tops20 waits; do
+        label="$(img_label "$k")"
+        if img_installed "$k"; then
+            step_item "$label disk images already present"
+            if ui_confirm "Download a fresh copy of the $label disk images?" n; then
+                get_image "$k" 1
+            fi
+        elif ui_confirm "Download the $label disk images?" y; then
+            get_image "$k"
         else
-            return 0
+            step_note "${YELLOW}$label disk images skipped.${RESET}"
         fi
-    else
-        step_note "${DIM}Disk images are the operating systems you can boot; big downloads.${RESET}"
-        emit "missing disk images: $labels"
-        if ! ui_confirm "Download and install the missing disk images now?" y; then
-            step_note "${YELLOW}Disk image downloads skipped.${RESET}"
-            return 0
-        fi
-    fi
-    FORCE_DOWNLOAD=${FORCE_DOWNLOAD:-0}
-    for k in $missing; do
-        get_image "$k"
     done
-    FORCE_DOWNLOAD=0
 }
 
 # --- optional ITS source -----------------------------------------------------
