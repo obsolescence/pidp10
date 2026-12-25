@@ -1048,11 +1048,17 @@ walk_install() {
     finish_screen \
         "${GREEN}PiDP-10 installation finished.${RESET}" \
         "" \
-        "Next:  pdpcontrol start 3    (ITS; selection 0003 on the front panel)" \
-        "       pdpcontrol start 5    (WAITS/SU-AI)" \
-        "       pidp10-2-zoo.sh mit-ai   to join the arpanet-zoo" \
+        "Ready for regular PiDP-10 operation:" \
+        "       pdpcontrol start 1    (regular PiDP-10 ITS)" \
+        "       (or any other boot option for which you loaded system disks)" \
         "" \
-        "Re-apply the simulator privileges after an update:  install.sh --privileges" \
+        "Or: continue to configure Arpanet setup:" \
+        "       pidp10-2-zoo.sh mit-ai   to join the arpanet-zoo" \
+        "       pdpcontrol start 3    (MIT-AI ITS)" \
+        "       pdpcontrol start 5    (WAITS/SU-AI)" \
+        "" \
+        "Remember: Re-apply simulator privileges after any program update:" \
+        "          with  \"install.sh --privileges\"" \
         "Please reboot for all changes to take effect."
 }
 
