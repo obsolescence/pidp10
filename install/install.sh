@@ -369,6 +369,11 @@ finish_screen() {  # $@ = message lines
         local ln
         for ln in "$@"; do printf '  %s\n' "$ln" >&3; done
         printf '%s\n\n' "$RULE" >&3
+        if [ -t 0 ] && [ "${NO_FINISH_WAIT:-0}" != 1 ]; then
+            printf 'Press Enter to continue... ' >&3
+            read -r _ || true
+            printf '\n' >&3
+        fi
         return 0
     fi
     printf '\n%s\n\n' "$RULE" >&3
@@ -1077,7 +1082,6 @@ walk_privileges() {
 # --- mode: check -------------------------------------------------------------
 walk_check() {
     local miss ok=1 name link want
-    NO_FINISH_WAIT=1
     step_begin 1 1 "Checking the installation (nothing is changed)"
     if [ ! -d "$PIDP_DIR" ]; then
         step_item "No PiDP-10 directory at $PIDP_DIR" bad
